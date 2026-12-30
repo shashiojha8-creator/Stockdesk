@@ -264,6 +264,17 @@ def save_master_items(godown: str, items: list[dict[str, Any]], actor: str = "")
 
 # --- Daily Stock & Server-Side Formula ---
 
+def _parse_misc_qty(row: dict[str, Any]) -> float:
+    raw = row.get("misc_qty")
+    if raw is None or raw == "":
+        raw = row.get("misc", 0)
+    try:
+        val = float(raw)
+        return 0.0 if val != val else round(val, 3)  # NaN guard
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for row in rows:
@@ -274,6 +285,8 @@ def _normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         inward = round(float(row.get("inward", 0) or 0), 3)
         outward = round(float(row.get("outward", 0) or 0), 3)
         closing = round(opening + inward - outward, 3)
+        misc_qty = _parse_misc_qty(row)
+        adjusted_closing = round(closing + misc_qty, 3)
         out.append(
             {
                 "name": name,
@@ -282,6 +295,8 @@ def _normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "inward": inward,
                 "outward": outward,
                 "closing": closing,
+                "misc_qty": misc_qty,
+                "adjusted_closing": adjusted_closing,
                 "sub_wt": round(float(row.get("sub_wt", 0) or 0), 3),
                 "note": str(row.get("note", "") or "").strip(),
                 "misc": str(row.get("misc", "") or "").strip(),
@@ -305,7 +320,12 @@ def get_prev_closing_map(godown: str, date_str: str) -> dict[str, float]:
     for row in docs[0].get("rows", []):
         name = str(row.get("name", "")).strip()
         if name:
-            closing_map[name] = round(float(row.get("closing", 0) or 0), 3)
+            base_closing = round(float(row.get("closing", 0) or 0), 3)
+            adj = row.get("adjusted_closing")
+            if adj is not None:
+                closing_map[name] = round(float(adj), 3)
+            else:
+                closing_map[name] = round(base_closing + _parse_misc_qty(row), 3)
     return closing_map
 
 
@@ -328,6 +348,8 @@ def get_daily_stock(godown: str, date_str: str) -> dict[str, Any]:
                 "inward": 0.0,
                 "outward": 0.0,
                 "closing": opening,
+                "misc_qty": 0.0,
+                "adjusted_closing": opening,
                 "sub_wt": item.get("sub_wt", 0.0),
                 "note": "",
                 "misc": "",
@@ -372,9 +394,10 @@ def save_daily_stock(
         {"$set": payload, "$setOnInsert": {"created_at": _utc_now_iso()}},
         upsert=True,
     )
+    action = "force_unlock_daily_stock" if force_unlock else "save_daily_stock"
     log_audit(
         actor=actor,
-        action="save_daily_stock",
+        action=action,
         meta={
             "godown": clean_g,
             "date": date_str,

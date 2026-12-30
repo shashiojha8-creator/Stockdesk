@@ -114,6 +114,10 @@ def _require_user(request: Request, authorization: str | None) -> str | None:
     return verify_token(token)
 
 
+def _role_norm(username: str) -> str:
+    return (get_user_role(username) or "operator").strip().lower()
+
+
 def _check_godown_access(username: str, role: str, target_godown: str) -> bool:
     if role == "admin":
         return True
@@ -165,7 +169,7 @@ def api_login(payload: LoginPayload):
     if not verify_password(username, payload.password):
         return JSONResponse(status_code=401, content={"detail": "Invalid username or password"})
     token = create_token(username)
-    role = (get_user_role(username) or "operator").strip().lower()
+    role = _role_norm(username)
     req_godown = payload.godown.strip() or DEFAULT_GODOWN
     allowed_godowns = get_user_godowns(username)
     active_godown = req_godown
@@ -261,7 +265,7 @@ def api_post_godowns(
     user = _require_user(request, authorization)
     if not user:
         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-    if get_user_role(user) != "admin":
+    if _role_norm(user) != "admin":
         return JSONResponse(status_code=403, content={"detail": "Only admin can manage godowns."})
     try:
         doc = upsert_godown(payload.name, active=payload.active, actor=user)
@@ -279,7 +283,7 @@ def api_get_master(
     user = _require_user(request, authorization)
     if not user:
         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-    role = get_user_role(user) or "operator"
+    role = _role_norm(user)
     if not _check_godown_access(user, role, godown):
         return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
     return {"godown": godown.strip(), "items": list_master_items(godown)}
@@ -294,7 +298,7 @@ def api_post_master(
     user = _require_user(request, authorization)
     if not user:
         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-    if get_user_role(user) != "admin":
+    if _role_norm(user) != "admin":
         return JSONResponse(status_code=403, content={"detail": "Only admin can edit Item Master."})
     items = save_master_items(
         godown=payload.godown,
@@ -314,7 +318,7 @@ def api_get_daily(
     user = _require_user(request, authorization)
     if not user:
         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-    role = get_user_role(user) or "operator"
+    role = _role_norm(user)
     if not _check_godown_access(user, role, godown):
         return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
     if not date.strip():
@@ -332,7 +336,7 @@ def api_post_daily(
     user = _require_user(request, authorization)
     if not user:
         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-    role = (get_user_role(user) or "operator").strip().lower()
+    role = _role_norm(user)
     if not _check_godown_access(user, role, payload.godown):
         return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
     if not payload.date.strip():
@@ -369,7 +373,7 @@ def api_get_reports(
     user = _require_user(request, authorization)
     if not user:
         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-    role = (get_user_role(user) or "operator").strip().lower()
+    role = _role_norm(user)
     if role not in ("admin", "manager"):
         return JSONResponse(status_code=403, content={"detail": "Reports are for admin/manager only."})
     if not _check_godown_access(user, role, godown):

@@ -281,16 +281,26 @@ DASHBOARD_SCRIPT = """
         }).then(function(res) {
           if (res.status === 423) {
             setStatus("423: Server lock active (" + targetDate + ")", true);
-            return null;
+            return { ok: false, status: 423 };
           }
           if (res.status === 403) {
             setStatus("403: Permission denied by server", true);
-            return null;
+            return { ok: false, status: 403 };
           }
-          return res;
+          if (res.status === 400) {
+            return res.json().catch(function() { return {}; }).then(function(d) {
+              setStatus("400: " + (d.detail || "Invalid payload"), true);
+              return { ok: false, status: 400 };
+            });
+          }
+          if (!res.ok) {
+            setStatus("Server error (" + res.status + ")", true);
+            return { ok: false, status: res.status };
+          }
+          return { ok: true, status: res.status };
         }).catch(function() {
           setStatus("Offline/local save only (server unreachable)", true);
-          return null;
+          return { ok: false, status: 0 };
         });
       }
 
@@ -417,10 +427,14 @@ DASHBOARD_SCRIPT = """
           dailyRows.forEach(function(r) { r.misc = miscReason; });
         }
         setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
-        if (forceUnlock) setS(lockKey(activeGodown, targetDate), "0");
-        syncDailyToServer(targetDate, locked && !forceUnlock, forceUnlock, miscReason);
-        renderKPIs();
-        setStatus("Saved " + activeGodown + " (" + targetDate + ")", false);
+        var nextLocked = forceUnlock ? false : locked;
+        syncDailyToServer(targetDate, nextLocked, forceUnlock, miscReason).then(function(res) {
+          if (res && res.ok) {
+            if (forceUnlock) setS(lockKey(activeGodown, targetDate), "0");
+            renderKPIs();
+            setStatus("Saved " + activeGodown + " (" + targetDate + ")", false);
+          }
+        });
       });
 
       var btnLockDay = document.getElementById("btnLockDay");
@@ -431,11 +445,15 @@ DASHBOARD_SCRIPT = """
             return;
           }
           var targetDate = dateInput.value;
-          setS(lockKey(activeGodown, targetDate), "1");
+          var lockNote = role === "operator" ? "Day locked" : "";
           setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
-          syncDailyToServer(targetDate, true, false, "Day locked");
-          renderKPIs();
-          setStatus("Day LOCKED: " + activeGodown + " (" + targetDate + ")", false);
+          syncDailyToServer(targetDate, true, false, lockNote).then(function(res) {
+            if (res && res.ok) {
+              setS(lockKey(activeGodown, targetDate), "1");
+              renderKPIs();
+              setStatus("Day LOCKED: " + activeGodown + " (" + targetDate + ")", false);
+            }
+          });
         });
       }
 
@@ -448,11 +466,14 @@ DASHBOARD_SCRIPT = """
           }
           var targetDate = dateInput.value;
           if (!window.confirm("Force unlock " + activeGodown + " (" + targetDate + ")?")) return;
-          setS(lockKey(activeGodown, targetDate), "0");
           setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
-          syncDailyToServer(targetDate, false, true, "Force unlocked by admin");
-          renderKPIs();
-          setStatus("Force UNLOCKED: " + activeGodown + " (" + targetDate + ")", false);
+          syncDailyToServer(targetDate, false, true, "").then(function(res) {
+            if (res && res.ok) {
+              setS(lockKey(activeGodown, targetDate), "0");
+              renderKPIs();
+              setStatus("Force UNLOCKED: " + activeGodown + " (" + targetDate + ")", false);
+            }
+          });
         });
       }
 

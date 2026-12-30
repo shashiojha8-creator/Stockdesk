@@ -101,8 +101,10 @@ TRACKER: dict[str, Any] = {
         "Aligned ui_dashboard.py controls/tabs with mgr-admin-only and added Lock Day / Force Unlock buttons.",
         "Aligned ui_dashboard_ops.py with 3-role gating, godown scoping, mandatory operator misc prompt, and logout cleanup.",
         "Extended storage.py with Bokaro seed, row/doc misc persistence, and force_unlock/misc audit_logs metadata.",
+        "Resolved Stock dhanbad duplicate folder / Termux storage permission mismatch and pushed project files to origin/main (4b61fea..dca4656) while keeping .env ignored via .gitignore.",
     ],
     "pending_work": [
+        "Optional GitHub cleanup: remove scratch files (newfile.py, testrt.py, testtt.py, try.py, ttt.py, ww.py) via git rm --cached and push.",
         "Pass misc=payload.misc inside main.py save_daily_stock() call and verify 423/403 response banner handling in DASHBOARD_SCRIPT.",
         "Wire active JS click handlers for btnLockDay and btnForceUnlock in ui_dashboard_ops.py.",
         "Decide & wire login role UX: DB-locked only vs strict 403 role-mismatch vs 2-step post-password verified role preview.",
