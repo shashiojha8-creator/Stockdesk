@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+from ui_dashboard_ops import DASHBOARD_SCRIPT
+from ui_theme import DASHBOARD_CSS
+
+stock_html_str = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SKJ StockDesk - Stock Register</title>
+  <style>{DASHBOARD_CSS}</style>
+</head>
+<body data-role="operator">
+  <div class="container">
+    <div class="err-banner" id="statusBanner">JS booting...</div>
+
+    <div class="topbar">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h2 style="margin:0;">SKJ StockDesk</h2>
+        <span class="role-badge" id="userBadge">User: -</span>
+        <span class="role-badge" id="roleBadge">Role: OPERATOR</span>
+      </div>
+      <div class="controls">
+        <label>Godown: <select id="godownSelect"></select></label>
+        <label>Date: <input type="date" id="stockDate" /></label>
+        <input type="text" id="searchBox" placeholder="Search item..." />
+        <button type="button" class="warn" id="btnCarry">Carry Prev Closing</button>
+        <button type="button" class="secondary" id="btnExportDaily">Export CSV</button>
+        <button type="button" id="btnSaveDate">Save Date</button>
+        <button type="button" class="secondary mgr-admin-only" id="btnLockDay">Lock Day</button>
+        <button type="button" class="danger admin-only" id="btnForceUnlock">Force Unlock</button>
+        <button type="button" class="secondary" id="btnLogout">Logout</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button type="button" class="secondary tab active" data-tab="daily">Daily Register</button>
+      <button type="button" class="secondary tab admin-only" data-tab="master">Item Master</button>
+      <button type="button" class="secondary tab mgr-admin-only" data-tab="monthly">Monthly Report</button>
+      <button type="button" class="secondary tab mgr-admin-only" data-tab="yearly">Yearly Report</button>
+    </div>
+
+    <div class="summary" id="kpiRow"></div>
+
+    <div class="panel active" id="panel-daily">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:48px">S.l</th>
+              <th style="min-width:150px">Item Name</th>
+              <th style="width:85px">Unit</th>
+              <th style="width:95px">Opening</th>
+              <th style="width:92px">Inward (+)</th>
+              <th style="width:92px">Outward (-)</th>
+              <th style="width:95px">Misc (+/-)</th>
+              <th style="width:95px">Sub-Wt (kg)</th>
+              <th style="width:120px">Note</th>
+              <th style="width:98px">Closing</th>
+              <th style="width:58px">Del</th>
+            </tr>
+          </thead>
+          <tbody id="dailyBody"></tbody>
+        </table>
+      </div>
+      <div class="add-row">
+        <button type="button" class="secondary" id="btnSyncMaster">Sync From Item Master</button>
+        <span class="hint" style="margin:0;align-self:center;">Pehle Item Master mein items add karo, phir yahan Opening balance daalo.</span>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-master">
+      <div class="add-row admin-only" style="margin-top:0;margin-bottom:12px;">
+        <input type="text" id="masterName" placeholder="Item name (e.g. Zinc Ingot, Tape)" style="flex:1;min-width:180px;" />
+        <select id="masterUnit" style="width:95px;">
+          <option value="pcs">pcs</option>
+          <option value="kg">kg</option>
+          <option value="bag">bag</option>
+          <option value="roll">roll</option>
+          <option value="box">box</option>
+          <option value="ltr">ltr</option>
+          <option value="pair">pair</option>
+        </select>
+        <input type="text" id="masterNote" placeholder="Default note / wt" style="width:160px;" />
+        <button type="button" id="btnAddMaster">+ Add To Master</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:52px">S.l</th>
+              <th>Item Name</th>
+              <th style="width:95px">Unit</th>
+              <th>Default Note</th>
+              <th style="width:70px">Action</th>
+            </tr>
+          </thead>
+          <tbody id="masterBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-monthly">
+      <div class="controls" style="margin-bottom:10px;">
+        <label>Month: <input type="month" id="monthPicker" /></label>
+        <button type="button" class="secondary mgr-admin-only" id="btnExportMonthly">Export Monthly CSV</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Godown</th><th>Item</th><th>Unit</th>
+              <th class="num">Opening</th><th class="num">Inward</th>
+              <th class="num">Outward</th><th class="num">Sub-Wt (kg)</th>
+              <th class="num">Misc (+/-)</th><th class="num">Closing</th>
+              <th class="num">Adjusted</th><th class="num">Days</th>
+            </tr>
+          </thead>
+          <tbody id="monthlyBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-yearly">
+      <div class="controls" style="margin-bottom:10px;">
+        <label>Year: <input type="number" id="yearPicker" min="2020" max="2099" style="width:100px;" /></label>
+        <button type="button" class="secondary mgr-admin-only" id="btnExportYearly">Export Yearly CSV</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Godown</th><th>Item</th><th>Unit</th>
+              <th class="num">Opening</th><th class="num">Inward</th>
+              <th class="num">Outward</th><th class="num">Sub-Wt (kg)</th>
+              <th class="num">Misc (+/-)</th><th class="num">Closing</th>
+              <th class="num">Adjusted</th><th class="num">Days</th>
+            </tr>
+          </thead>
+          <tbody id="yearlyBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>{DASHBOARD_SCRIPT}</script>
+</body>
+</html>"""

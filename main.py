@@ -1,0 +1,390 @@
+"""
+SKJ StockDesk - FastAPI Entrypoint (main.py)
+Single source of truth via MongoDB Atlas (no local fallback).
+"""
+
+from __future__ import annotations
+
+import inspect
+import os
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI, Header, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field
+
+from auth import (
+    create_token,
+    get_user_godowns,
+    get_user_role,
+    logout_token,
+    verify_password,
+    verify_token,
+)
+from storage import (
+    DEFAULT_GODOWN,
+    _load_dotenv_if_present,
+    ensure_indexes_and_seed,
+    get_daily_stock,
+    get_reports,
+    list_godowns,
+    list_master_items,
+    ping_db,
+    save_daily_stock,
+    save_master_items,
+    upsert_godown,
+)
+from ui_theme import LOGIN_CSS, DASHBOARD_CSS
+from ui_login import login_html_str
+from ui_dashboard_ops import DASHBOARD_SCRIPT
+from ui_dashboard import stock_html_str
+
+COOKIE_NAME = "stock_token"
+NO_STORE_HEADERS = {
+    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+    "Pragma": "no-cache",
+}
+
+
+class LoginPayload(BaseModel):
+    username: str
+    password: str
+    godown: str = DEFAULT_GODOWN
+
+
+class GodownPayload(BaseModel):
+    name: str
+    active: bool = True
+
+
+class MasterItemPayload(BaseModel):
+    name: str
+    unit: str = "KG"
+    sub_wt: float = 0.0
+
+
+class MasterSavePayload(BaseModel):
+    godown: str = DEFAULT_GODOWN
+    items: list[MasterItemPayload] = Field(default_factory=list)
+
+
+class StockRowPayload(BaseModel):
+    name: str
+    unit: str = "KG"
+    opening: float = 0.0
+    inward: float = 0.0
+    outward: float = 0.0
+    sub_wt: float = 0.0
+    note: str = ""
+    misc: str = ""
+
+
+class DailySavePayload(BaseModel):
+    godown: str = DEFAULT_GODOWN
+    date: str
+    rows: list[StockRowPayload] = Field(default_factory=list)
+    locked: bool = False
+    force_unlock: bool = False
+    misc: str = ""
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    _load_dotenv_if_present()
+    if not ping_db():
+        raise RuntimeError(
+            "MongoDB Atlas ping failed at startup. Check MONGODB_URI, password, and IP Access List."
+        )
+    ensure_indexes_and_seed()
+    yield
+
+
+app = FastAPI(title="SKJ StockDesk", lifespan=lifespan)
+
+
+def _extract_token(request: Request, authorization: str | None) -> str | None:
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization.split(" ", 1)[1].strip()
+    return request.cookies.get(COOKIE_NAME)
+
+
+def _require_user(request: Request, authorization: str | None) -> str | None:
+    token = _extract_token(request, authorization)
+    return verify_token(token)
+
+
+def _check_godown_access(username: str, role: str, target_godown: str) -> bool:
+    if role == "admin":
+        return True
+    allowed = get_user_godowns(username)
+    if not allowed:
+        return True
+    return target_godown.strip().lower() in [g.strip().lower() for g in allowed]
+
+
+def _save_daily_compat(
+    *,
+    godown: str,
+    date_str: str,
+    rows: list[dict[str, Any]],
+    locked: bool,
+    force_unlock: bool,
+    actor: str,
+    misc: str,
+) -> dict[str, Any]:
+    sig = inspect.signature(save_daily_stock)
+    kwargs: dict[str, Any] = {
+        "godown": godown,
+        "date_str": date_str,
+        "rows": rows,
+        "locked": locked,
+        "force_unlock": force_unlock,
+        "actor": actor,
+    }
+    if "misc" in sig.parameters:
+        kwargs["misc"] = misc
+    return save_daily_stock(**kwargs)
+
+
+@app.get("/", response_class=HTMLResponse)
+def root(request: Request, authorization: str | None = Header(default=None)):
+    if _require_user(request, authorization):
+        return RedirectResponse(url="/dashboard", status_code=302)
+    return RedirectResponse(url="/login", status_code=302)
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page():
+    return HTMLResponse(content=login_html_str, headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/login")
+def api_login(payload: LoginPayload):
+    username = payload.username.strip()
+    if not verify_password(username, payload.password):
+        return JSONResponse(status_code=401, content={"detail": "Invalid username or password"})
+    token = create_token(username)
+    role = (get_user_role(username) or "operator").strip().lower()
+    req_godown = payload.godown.strip() or DEFAULT_GODOWN
+    allowed_godowns = get_user_godowns(username)
+    active_godown = req_godown
+    if role != "admin" and allowed_godowns:
+        matched = next(
+            (g for g in allowed_godowns if g.strip().lower() == req_godown.lower()),
+            None,
+        )
+        active_godown = matched or allowed_godowns[0]
+
+    response = JSONResponse(
+        content={
+            "token": token,
+            "username": username,
+            "role": role,
+            "godown": active_godown,
+            "redirect": "/dashboard",
+        }
+    )
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=86400,
+        path="/",
+    )
+    response.set_cookie(
+        key="stock_user",
+        value=username,
+        httponly=False,
+        samesite="lax",
+        max_age=86400,
+        path="/",
+    )
+    response.set_cookie(
+        key="stock_role",
+        value=role,
+        httponly=False,
+        samesite="lax",
+        max_age=86400,
+        path="/",
+    )
+    response.set_cookie(
+        key="stock_godown",
+        value=active_godown,
+        httponly=False,
+        samesite="lax",
+        max_age=86400,
+        path="/",
+    )
+    return response
+
+
+@app.post("/api/logout")
+def api_logout(request: Request, authorization: str | None = Header(default=None)):
+    token = _extract_token(request, authorization)
+    logout_token(token)
+    response = JSONResponse(content={"ok": True})
+    response.delete_cookie(key=COOKIE_NAME, path="/")
+    response.delete_cookie(key="stock_user", path="/")
+    response.delete_cookie(key="stock_role", path="/")
+    response.delete_cookie(key="stock_godown", path="/")
+    return response
+
+
+@app.get("/dash", include_in_schema=False)
+def dash_alias():
+    return RedirectResponse(url="/dashboard", status_code=302)
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard(request: Request, authorization: str | None = Header(default=None)):
+    if not _require_user(request, authorization):
+        return RedirectResponse(url="/login", status_code=302)
+    return HTMLResponse(content=stock_html_str, headers=NO_STORE_HEADERS)
+
+
+@app.get("/api/godowns")
+def api_get_godowns(request: Request, authorization: str | None = Header(default=None)):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    return {"godowns": list_godowns()}
+
+
+@app.post("/api/godowns")
+def api_post_godowns(
+    payload: GodownPayload,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    if get_user_role(user) != "admin":
+        return JSONResponse(status_code=403, content={"detail": "Only admin can manage godowns."})
+    try:
+        doc = upsert_godown(payload.name, active=payload.active, actor=user)
+        return {"godown": doc}
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+@app.get("/api/master")
+def api_get_master(
+    request: Request,
+    godown: str = DEFAULT_GODOWN,
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    role = get_user_role(user) or "operator"
+    if not _check_godown_access(user, role, godown):
+        return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
+    return {"godown": godown.strip(), "items": list_master_items(godown)}
+
+
+@app.post("/api/master")
+def api_post_master(
+    payload: MasterSavePayload,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    if get_user_role(user) != "admin":
+        return JSONResponse(status_code=403, content={"detail": "Only admin can edit Item Master."})
+    items = save_master_items(
+        godown=payload.godown,
+        items=[item.model_dump() for item in payload.items],
+        actor=user,
+    )
+    return {"godown": payload.godown.strip(), "items": items}
+
+
+@app.get("/api/daily")
+def api_get_daily(
+    request: Request,
+    godown: str = DEFAULT_GODOWN,
+    date: str = "",
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    role = get_user_role(user) or "operator"
+    if not _check_godown_access(user, role, godown):
+        return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
+    if not date.strip():
+        return JSONResponse(status_code=400, content={"detail": "date (YYYY-MM-DD) is required"})
+    return get_daily_stock(godown=godown, date_str=date.strip())
+
+
+@app.post("/api/daily")
+@app.post("/api/daily/save")
+def api_post_daily(
+    payload: DailySavePayload,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    role = (get_user_role(user) or "operator").strip().lower()
+    if not _check_godown_access(user, role, payload.godown):
+        return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
+    if not payload.date.strip():
+        return JSONResponse(status_code=400, content={"detail": "date (YYYY-MM-DD) is required"})
+    if payload.force_unlock and role != "admin":
+        return JSONResponse(status_code=403, content={"detail": "Only admin can force-unlock stock."})
+    if payload.locked and role not in ("admin", "manager"):
+        return JSONResponse(status_code=403, content={"detail": "Only admin or manager can lock day."})
+    if role == "operator" and not payload.misc.strip():
+        return JSONResponse(status_code=400, content={"detail": "misc reason is mandatory for operator entries."})
+    try:
+        saved = _save_daily_compat(
+            godown=payload.godown,
+            date_str=payload.date.strip(),
+            rows=[r.model_dump() for r in payload.rows],
+            locked=payload.locked,
+            force_unlock=payload.force_unlock,
+            actor=user,
+            misc=payload.misc.strip(),
+        )
+        return saved
+    except PermissionError as exc:
+        return JSONResponse(status_code=423, content={"detail": str(exc)})
+
+
+@app.get("/api/reports")
+def api_get_reports(
+    request: Request,
+    godown: str = DEFAULT_GODOWN,
+    from_date: str = "",
+    to_date: str = "",
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    role = (get_user_role(user) or "operator").strip().lower()
+    if role not in ("admin", "manager"):
+        return JSONResponse(status_code=403, content={"detail": "Reports are for admin/manager only."})
+    if not _check_godown_access(user, role, godown):
+        return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
+    docs: list[dict[str, Any]] = get_reports(
+        godown=godown,
+        from_date=from_date.strip(),
+        to_date=to_date.strip(),
+    )
+    return {"godown": godown.strip(), "records": docs}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    _load_dotenv_if_present()
+    port = int(os.getenv("PORT", "8000"))
+    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=False)
