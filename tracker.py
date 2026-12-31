@@ -21,6 +21,7 @@ URI_TEMPLATE = (
 TRACKER: dict[str, Any] = {
     "project": "SKJ StockDesk",
     "last_updated": "2026-12-31",
+    "latest_commit": "1116104",
     "environment": "Android / Pydroid 3 + Termux (no laptop, mobile-first workflow)",
     "default_godown": "Dhanbad",
     "future_godowns": ["Guwahati", "Bokaro"],
@@ -48,7 +49,7 @@ TRACKER: dict[str, Any] = {
             "daily_stock",
             "stock_movements",  # Phase 2 planned append-only ledger
             "audit_logs",
-            "physical_recons",  # Planned: Physical Stock vs Web Report (draft/pending/approved)
+            "physical_recons",  # Wired in 1116104: draft/pending/approved/rejected + flag_only
         ],
         "dns_override": ["8.8.8.8", "1.1.1.1"],
         "verified": {
@@ -67,8 +68,8 @@ TRACKER: dict[str, Any] = {
     },
     "files": {
         "main.py": (
-            "synced_2026_12_31 (3-tier RBAC, /api/daily + /api/daily/save alias, "
-            "LedgerEntryPayload + DailySavePayload.ledger, _save_daily_compat, /api/party-ledger)"
+            "synced_2026_12_31_1116104 (3-tier RBAC, /api/daily + /api/daily/save alias, "
+            "/api/party-ledger, /api/recons + approve/reject + 423 lock guard)"
         ),
         "auth.py": (
             "patched_contract (role normalization, get_user_godowns(), "
@@ -84,21 +85,21 @@ TRACKER: dict[str, Any] = {
             "SKJ (SKJ Academy), crash-proof env fallbacks, html.escape, "
             "multi-godown select, stock_token/stock_godown/stock_role storage)"
         ),
-        "dashboard.py": (
-            "synced_2026_12_31 (All/Inward/Outward/Misc ledger filters, "
-            "CSV/Excel/Print on Daily/Monthly/Yearly, #printModal, clean branding)"
+        "ui_dashboard.py": (
+            "synced_2026_12_31_1116104 (Physical Tally tab data-tab='recon', #panel-recon, "
+            "#reconBody, #reconQueue, #btnReconSavePending, #reconStatusFilter, #printModal)"
         ),
         "ui_dashboard_ops.py": (
-            "synced_2026_12_31 (single-source ledgerEntries, recomputeDailyFromLedger, "
-            "Party/Bill-wise ledger search UI, CSV + UTF-8 BOM .xls export, Print Preview, lock/unlock + sync)"
+            "synced_2026_12_31_1116104 (single-source ledgerEntries, Party Ledger, "
+            "Physical Tally draft/pending table, admin approve/reject + 423 force_unlock flow)"
         ),
-        "ui_pages.py": "legacy_reference (split into ui_login.py, dashboard.py, ui_dashboard_ops.py)",
+        "ui_pages.py": "legacy_reference (split into ui_login.py, ui_dashboard.py, ui_dashboard_ops.py)",
         "storage.py": (
-            "synced_2026_12_31 (rows + ledger persistence, _normalize_ledger, "
-            "misc_qty/adjusted_closing, audit_logs.ledger_count, party ledger query)"
+            "synced_2026_12_31_1116104 (physical_recons CRUD, misc_adjust vs flag_only, "
+            "idempotent MISC approval with PHY-REC note, rows + ledger persistence)"
         ),
         ".gitignore": "updated_2026_12_30 (ignores __pycache__/, *.pyc, .env, pwd.py, testrt.py)",
-        "tracker.py": "updated_2026_12_31 (party ledger fe1e075 synced, physical stock recon queued in pending)",
+        "tracker.py": "updated_2026_12_31_1116104 (physical_recons 1116104 synced, polish/smoke queued)",
     },
     "completed_work": [
         "Confirmed .env exists at /storage/emulated/0/Stock dhanbad/.env (Pydroid 3 file picker hides dotfiles).",
@@ -111,7 +112,7 @@ TRACKER: dict[str, Any] = {
         "Synced /login and /dashboard Cache-Control: no-store headers, added /dash redirect alias, and added godown/role/redirect to /api/login.",
         "Verified modular ui_login.py flow (lowercase import note, godown dropdown, SKJ brand mark kept for future company-name swap).",
         "Updated ui_theme.py with .desk-grid, .ledger-filter.active, .print-modal, @media print, and .mgr-admin-only RBAC CSS.",
-        "Updated dashboard.py with All/Inward/Outward/Misc ledger sub-tabs, #printModal, and Export CSV/Excel/Print on Daily/Monthly/Yearly.",
+        "Updated ui_dashboard.py with All/Inward/Outward/Misc ledger sub-tabs, #printModal, and Export CSV/Excel/Print on Daily/Monthly/Yearly.",
         "Updated ui_dashboard_ops.py with single-source-of-truth ledgerEntries, recomputeDailyFromLedger(), CSV + .xls (UTF-8 BOM) export, Print Preview, and lock/unlock/save handlers.",
         "Extended storage.py with Bokaro seed, misc_qty/adjusted_closing, rows + ledger persistence, and ledger_count in audit_logs.",
         "Resolved Stock dhanbad duplicate folder / Termux storage permission mismatch and pushed project files to origin/main (4b61fea..dca4656) while keeping .env ignored via .gitignore.",
@@ -120,9 +121,12 @@ TRACKER: dict[str, Any] = {
         "Added crash-proof bottom-right Contact Us dock on /login with SKJ (SKJ Academy) branding and env-driven Email/WhatsApp links + safe fallbacks in ui_theme.py and ui_login.py.",
         "Added STOCKDESK_SUPPORT_EMAIL and STOCKDESK_SUPPORT_WHATSAPP to .env and pushed login/theme update to origin/main (commit a5974ca).",
         "Implemented and pushed Party/Bill-wise Ledger search (Day, Custom Period, Overall scopes, case-insensitive note match, item-wise breakdown, IN/OUT/MISC/Net totals, /api/party-ledger) across storage.py, main.py, ui_dashboard.py, and ui_dashboard_ops.py (commit fe1e075).",
+        "Implemented and pushed Physical Stock vs Web Report pending/draft approval workflow (storage.py physical_recons + idempotent MISC approval + flag_only, main.py /api/recons + approve/reject + 423 lock guard, ui_dashboard.py Physical Tally tab, ui_dashboard_ops.py queue UI) in commit 1116104.",
     ],
     "pending_work": [
-        "Physical Stock vs Web Report (Pending/Draft approval flow): snapshot web closing, enter physical counts, calculate variance (physical - web) with reason, save as pending/draft, admin approve -> post MISC entry (PHY-REC: <reason>) with idempotency guard + day-lock/force-unlock check, reject/recount leaves ledger untouched.",
+        "Physical Tally UI polish (explicit Godown + Date badge inside #panel-recon top bar so reconciliation date is always clear while scrolling/approving).",
+        "Physical Tally approve safety check: re-verify latest web_closing snapshot before posting MISC and surface flagged_count / misc_posted_count summary in queue cards.",
+        "Physical Tally live smoke test: save pending draft with variance, test flag_only vs misc_adjust, approve as admin, confirm idempotent replay, and verify 423 locked-day force_unlock.",
         "Functional persistence test: add Item Master item, Sync From Item Master, add IN/OUT ledger entries, Save Date, refresh, and verify MongoDB Atlas rows + ledger persistence.",
         "Export & Print verification: check downloaded .xls column alignment in Excel/WPS and Print Preview -> window.print() output.",
         "RBAC & reports test: verify operator/manager godown access, Lock Day / Force Unlock behavior, and Monthly/Yearly multi-day roll-up (including missing dates).",
@@ -181,6 +185,10 @@ TRACKER: dict[str, Any] = {
             "POST /api/daily/save",
             "GET /api/party-ledger",
             "GET /api/reports",
+            "GET /api/recons",
+            "POST /api/recons",
+            "POST /api/recons/{recon_id}/approve",
+            "POST /api/recons/{recon_id}/reject",
         ],
         "stock_row_keys": [
             "name",
@@ -214,7 +222,7 @@ TRACKER: dict[str, Any] = {
     },
     "anti_mismatch_guidelines": [
         "1. Single URI source: MONGODB_URI sirf env/config se padho; auth.py, main.py, aur storage.py me alag-alag string ya hardcoded credentials mat rakho.",
-        "2. Exact exports: ui_login.py me login_html_str, dashboard.py me stock_html_str, aur ui_dashboard_ops.py me DASHBOARD_SCRIPT export rakho.",
+        "2. Exact exports: ui_login.py me login_html_str, ui_dashboard.py me stock_html_str, aur ui_dashboard_ops.py me DASHBOARD_SCRIPT export rakho.",
         "3. Auth name lock: Cookie, Bearer header, aur localStorage key teeno me 'stock_token' hi rakho (aur logout par stock_role/stock_godown bhi clear karo).",
         "4. Field name lock: Frontend, FastAPI Pydantic model, aur MongoDB doc me 'sub_wt', 'opening', 'inward', 'outward', 'misc_qty', 'note', 'unit', 'misc' ke naam same rakho.",
         "5. Date & Godown format: Date hamesha 'YYYY-MM-DD' (ISO) aur godown trimmed string rakho taaki carry-forward query miss na ho.",
@@ -226,9 +234,9 @@ TRACKER: dict[str, Any] = {
     ],
     "next_steps": [
         "tracker.py run karke ENV CROSS-CHECK me OK verify karo.",
-        "Live URL par Item Master + Sync + IN/OUT Ledger + Save Date + Party Ledger search test karo.",
+        "Physical Tally smoke test karo (pending draft, flag_only vs misc_adjust, admin approve, 423 lock check).",
+        "#panel-recon ke top pe Godown + Date badge aur approve summary polish add karo.",
         "Export Excel (.xls) aur Print Preview -> Print check karo.",
-        "Physical Stock vs Web Report (Pending/Draft approval flow) ka schema/API wire karo.",
         "Phase 2 scope freeze karo: Inline Add Unit, stock_movements ledger (auto-unit + live stock hint), Daily -> Monthly -> Yearly roll-up, aur optional party/reason analytics.",
     ],
 }
@@ -307,7 +315,7 @@ def export_handoff_text() -> str:
     c = TRACKER["canonical_contracts"]
     db = TRACKER["database"]
     return (
-        f"Project: {TRACKER['project']} | Updated: {TRACKER['last_updated']} | "
+        f"Project: {TRACKER['project']} | Updated: {TRACKER['last_updated']} | Commit: {TRACKER['latest_commit']} | "
         f"Default Godown: {TRACKER['default_godown']} | Hosting: {TRACKER['hosting']['current']} | "
         f"DB: {db['provider']} ({db['cluster_name']} @ {db['cluster_host']}, fallback={db['local_fallback']})\n"
         f"Env: {c['env_vars']['mongodb_uri']}, {c['env_vars']['mongodb_db']}, {c['env_vars']['secret_key']}\n"
