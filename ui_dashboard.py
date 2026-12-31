@@ -40,6 +40,7 @@ stock_html_str = f"""<!DOCTYPE html>
 
     <div class="tabs">
       <button type="button" class="secondary tab active" data-tab="daily">Daily Register</button>
+      <button type="button" class="secondary tab" data-tab="recon">Physical Tally</button>
       <button type="button" class="secondary tab mgr-admin-only" data-tab="master">Item Master</button>
       <button type="button" class="secondary tab mgr-admin-only" data-tab="monthly">Monthly Report</button>
       <button type="button" class="secondary tab mgr-admin-only" data-tab="yearly">Yearly Report</button>
@@ -162,6 +163,47 @@ stock_html_str = f"""<!DOCTYPE html>
             <span class="hint" style="margin:0;align-self:center;">Inward/Outward Ledger sirf view filter hai; calculation ek hi ledger se hoti hai.</span>
           </div>
         </div>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-recon">
+      <div class="entry-card" style="margin-bottom:12px;">
+        <div class="entry-row" style="align-items:center;gap:8px;flex-wrap:wrap;">
+          <input type="text" id="reconNote" placeholder="Godown count note / batch ref..." style="flex:1;min-width:200px;" />
+          <button type="button" id="btnReconSavePending">Save as Pending</button>
+          <select id="reconStatusFilter" style="width:145px;">
+            <option value="">All Status</option>
+            <option value="pending">Pending</option>
+            <option value="draft">Draft</option>
+            <option value="approved">Approved</option>
+            <option value="rejected">Rejected</option>
+          </select>
+        </div>
+        <div class="hint" style="margin-top:6px;">
+          Physical count sirf tally ke liye hai. Pending save se ledger nahi badlega; Admin Approve ke baad hi MISC_ADJ (ya Flag Only) apply hoga.
+        </div>
+      </div>
+
+      <div class="table-wrap" style="margin-bottom:14px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Item Name</th>
+              <th class="num" style="width:105px">Web Closing</th>
+              <th class="num" style="width:115px">Physical Qty</th>
+              <th class="num" style="width:105px">Diff</th>
+              <th style="width:145px">Resolution</th>
+              <th style="min-width:170px">Reason</th>
+              <th style="width:80px">Unit</th>
+            </tr>
+          </thead>
+          <tbody id="reconBody"></tbody>
+        </table>
+      </div>
+
+      <div class="entry-card">
+        <strong style="display:block;margin-bottom:8px;">Pending / Recent Reconciliations</strong>
+        <div id="reconQueue"></div>
       </div>
     </div>
 

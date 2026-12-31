@@ -1,6 +1,6 @@
 """
 SKJ StockDesk - MongoDB Atlas Repository Layer (storage.py)
-Single source of truth for users, sessions, godowns, item_master, daily_stock, audit_logs.
+Single source of truth for users, sessions, godowns, item_master, daily_stock, physical_recons, audit_logs.
 No automatic local fallback (prevents split-brain/data drift).
 """
 
@@ -10,11 +10,12 @@ import hashlib
 import os
 import re
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from pymongo import ASCENDING, MongoClient
+from pymongo import ASCENDING, DESCENDING, MongoClient
 from pymongo.errors import PyMongoError
 
 DEFAULT_DB_NAME = "skj_stockdesk"
@@ -145,6 +146,14 @@ def _norm_unit(val: Any) -> str:
     return clean or "pcs"
 
 
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    try:
+        num = float(val)
+        return default if num != num else round(num, 3)
+    except (TypeError, ValueError):
+        return default
+
+
 def _normalize_master_list(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     deduped: list[dict[str, Any]] = []
     index_by_key: dict[str, int] = {}
@@ -160,10 +169,7 @@ def _normalize_master_list(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             min_stock = max(0.0, round(float(min_raw), 3))
         except (TypeError, ValueError):
             min_stock = 10.0
-        try:
-            sub_wt = round(float(item.get("sub_wt", 0) or 0), 3)
-        except (TypeError, ValueError):
-            sub_wt = 0.0
+        sub_wt = _safe_float(item.get("sub_wt", 0), 0.0)
         note = str(item.get("note") or "").strip()
 
         entry = {
@@ -196,6 +202,8 @@ def ensure_indexes_and_seed() -> None:
     db.godowns.create_index([("name", ASCENDING)], unique=True)
     db.item_master.create_index([("godown", ASCENDING)], unique=True)
     db.daily_stock.create_index([("godown", ASCENDING), ("date", ASCENDING)], unique=True)
+    db.physical_recons.create_index([("recon_id", ASCENDING)], unique=True)
+    db.physical_recons.create_index([("godown", ASCENDING), ("date", ASCENDING), ("status", ASCENDING)])
     db.audit_logs.create_index([("created_at", ASCENDING)])
 
     for g_name in INITIAL_GODOWNS:
@@ -310,11 +318,7 @@ def _parse_misc_qty(row: dict[str, Any]) -> float:
     raw = row.get("misc_qty")
     if raw is None or raw == "":
         raw = row.get("misc", 0)
-    try:
-        val = float(raw)
-        return 0.0 if val != val else round(val, 3)  # NaN guard
-    except (TypeError, ValueError):
-        return 0.0
+    return _safe_float(raw, 0.0)
 
 
 def _normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -323,9 +327,9 @@ def _normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         name = _norm_item_name(row.get("name"))
         if not name:
             continue
-        opening = round(float(row.get("opening", 0) or 0), 3)
-        inward = round(float(row.get("inward", 0) or 0), 3)
-        outward = round(float(row.get("outward", 0) or 0), 3)
+        opening = _safe_float(row.get("opening", 0), 0.0)
+        inward = _safe_float(row.get("inward", 0), 0.0)
+        outward = _safe_float(row.get("outward", 0), 0.0)
         closing = round(opening + inward - outward, 3)
         misc_qty = _parse_misc_qty(row)
         adjusted_closing = round(closing + misc_qty, 3)
@@ -339,7 +343,7 @@ def _normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "closing": closing,
                 "misc_qty": misc_qty,
                 "adjusted_closing": adjusted_closing,
-                "sub_wt": round(float(row.get("sub_wt", 0) or 0), 3),
+                "sub_wt": _safe_float(row.get("sub_wt", 0), 0.0),
                 "note": str(row.get("note", "") or "").strip(),
                 "misc": str(row.get("misc", "") or "").strip(),
             }
@@ -356,24 +360,14 @@ def _normalize_ledger(ledger: list[dict[str, Any]] | None) -> list[dict[str, Any
         entry_type = str(entry.get("type", "OUT")).strip().upper()
         if entry_type not in ("IN", "OUT", "MISC"):
             entry_type = "OUT"
-        try:
-            qty = float(entry.get("qty", 0) or 0)
-            qty = 0.0 if qty != qty else round(qty, 3)
-        except (TypeError, ValueError):
-            qty = 0.0
-        try:
-            sub_wt = float(entry.get("sub_wt", 0) or 0)
-            sub_wt = 0.0 if sub_wt != sub_wt else round(sub_wt, 3)
-        except (TypeError, ValueError):
-            sub_wt = 0.0
         out.append(
             {
                 "id": str(entry.get("id", "") or "").strip(),
                 "time": str(entry.get("time", "") or "").strip(),
                 "name": name,
                 "type": entry_type,
-                "qty": qty,
-                "sub_wt": sub_wt,
+                "qty": _safe_float(entry.get("qty", 0), 0.0),
+                "sub_wt": _safe_float(entry.get("sub_wt", 0), 0.0),
                 "note": str(entry.get("note", "") or "").strip(),
             }
         )
@@ -395,10 +389,10 @@ def get_prev_closing_map(godown: str, date_str: str) -> dict[str, float]:
     for row in docs[0].get("rows", []):
         key = _norm_item_name(row.get("name")).lower()
         if key:
-            base_closing = round(float(row.get("closing", 0) or 0), 3)
+            base_closing = _safe_float(row.get("closing", 0), 0.0)
             adj = row.get("adjusted_closing")
             if adj is not None:
-                closing_map[key] = round(float(adj), 3)
+                closing_map[key] = _safe_float(adj, 0.0)
             else:
                 closing_map[key] = round(base_closing + _parse_misc_qty(row), 3)
     return closing_map
@@ -532,8 +526,8 @@ def get_party_ledger(
             etype = str(raw.get("type") or "OUT").strip().upper()
             if etype not in ("IN", "OUT", "MISC"):
                 etype = "OUT"
-            qty = round(float(raw.get("qty") or 0.0), 3)
-            wt = round(float(raw.get("sub_wt") or 0.0), 3)
+            qty = _safe_float(raw.get("qty", 0.0), 0.0)
+            wt = _safe_float(raw.get("sub_wt", 0.0), 0.0)
             entry = {
                 "date": d_str,
                 "time": str(raw.get("time") or "-"),
@@ -580,6 +574,294 @@ def get_party_ledger(
         "items_summary": items_summary,
         "entries": entries,
     }
+
+
+# --- Physical Stock vs Web Report (Pending / Draft -> Admin Approve) ---
+
+def _normalize_recon_lines(
+    godown: str,
+    date_str: str,
+    lines: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    daily = get_daily_stock(godown=godown, date_str=date_str)
+    web_map: dict[str, dict[str, Any]] = {}
+    for r in daily.get("rows", []):
+        key = _norm_item_name(r.get("name")).lower()
+        if key:
+            web_map[key] = r
+
+    normalized: list[dict[str, Any]] = []
+    for line in lines or []:
+        name = _norm_item_name(line.get("name"))
+        if not name:
+            continue
+        key = name.lower()
+        row = web_map.get(key, {})
+        web_closing = _safe_float(
+            line.get("web_closing") if line.get("web_closing") is not None else row.get("adjusted_closing", row.get("closing", 0.0)),
+            0.0,
+        )
+        physical_qty = _safe_float(line.get("physical_qty", 0.0), 0.0)
+        variance = round(physical_qty - web_closing, 3)
+
+        raw_res = str(line.get("resolution") or "misc_adjust").strip().lower()
+        resolution = "flag_only" if raw_res == "flag_only" else "misc_adjust"
+
+        reason = re.sub(r"\s+", " ", str(line.get("reason") or "").strip())
+        if not reason:
+            reason = "calc_mismatch" if resolution == "flag_only" else "count_fix"
+
+        normalized.append(
+            {
+                "name": name,
+                "unit": _norm_unit(line.get("unit") or row.get("unit") or "pcs"),
+                "web_closing": web_closing,
+                "physical_qty": physical_qty,
+                "variance": variance,
+                "resolution": resolution,
+                "reason": reason,
+                "applied_as_misc": False,
+            }
+        )
+    return normalized
+
+
+def save_physical_recon(
+    godown: str,
+    date_str: str,
+    lines: list[dict[str, Any]],
+    actor: str = "",
+    note: str = "",
+    status: str = "pending",
+) -> dict[str, Any]:
+    clean_g = (godown or DEFAULT_GODOWN).strip()
+    clean_status = "draft" if str(status or "").strip().lower() == "draft" else "pending"
+    normalized_lines = _normalize_recon_lines(clean_g, date_str, lines)
+
+    recon_id = f"REC-{uuid.uuid4().hex[:10].upper()}"
+    doc = {
+        "recon_id": recon_id,
+        "godown": clean_g,
+        "date": date_str,
+        "status": clean_status,  # draft | pending | approved | rejected
+        "applied_as_misc": False,
+        "note": str(note or "").strip(),
+        "lines": normalized_lines,
+        "created_by": actor or "unknown",
+        "created_at": _utc_now_iso(),
+        "reviewed_by": None,
+        "reviewed_at": None,
+        "review_note": "",
+    }
+    get_db().physical_recons.insert_one(doc)
+    doc.pop("_id", None)
+    log_audit(
+        actor=actor,
+        action="save_physical_recon",
+        meta={"recon_id": recon_id, "godown": clean_g, "date": date_str, "status": clean_status, "lines": len(normalized_lines)},
+    )
+    return doc
+
+
+def list_physical_recons(
+    godown: str,
+    date_str: str = "",
+    status: str = "",
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    clean_g = (godown or DEFAULT_GODOWN).strip()
+    query: dict[str, Any] = {"godown": clean_g}
+    if date_str:
+        query["date"] = date_str
+    if status and status.lower() != "all":
+        query["status"] = status.lower()
+    return list(
+        get_db()
+        .physical_recons.find(query, {"_id": 0})
+        .sort([("created_at", DESCENDING)])
+        .limit(max(1, min(int(limit or 50), 200)))
+    )
+
+
+def get_physical_recon(recon_id: str) -> dict[str, Any] | None:
+    clean_id = (recon_id or "").strip()
+    if not clean_id:
+        return None
+    return get_db().physical_recons.find_one({"recon_id": clean_id}, {"_id": 0})
+
+
+def approve_physical_recon(
+    recon_id: str,
+    actor: str = "",
+    force_unlock: bool = False,
+    review_note: str = "",
+) -> dict[str, Any]:
+    clean_id = (recon_id or "").strip()
+    db = get_db()
+    recon = db.physical_recons.find_one({"recon_id": clean_id})
+    if not recon:
+        raise KeyError(f"Reconciliation '{clean_id}' not found.")
+
+    # Idempotency guard: already approved/applied -> do not double-post MISC
+    if recon.get("status") == "approved" or recon.get("applied_as_misc"):
+        recon.pop("_id", None)
+        recon["idempotent_replay"] = True
+        return recon
+
+    godown = str(recon.get("godown") or DEFAULT_GODOWN).strip()
+    date_str = str(recon.get("date") or "").strip()
+
+    daily = get_daily_stock(godown=godown, date_str=date_str)
+    if daily.get("locked") and not force_unlock:
+        raise PermissionError(f"Stock for {godown} on {date_str} is locked. Force unlock required to approve.")
+
+    rows_by_key: dict[str, dict[str, Any]] = {}
+    rows_list = _normalize_rows(list(daily.get("rows") or []))
+    for r in rows_list:
+        rows_by_key[_norm_item_name(r.get("name")).lower()] = r
+
+    ledger_list = _normalize_ledger(list(daily.get("ledger") or []))
+    now_iso = _utc_now_iso()
+    now_time = datetime.now(timezone.utc).strftime("%H:%M")
+
+    updated_lines: list[dict[str, Any]] = []
+    misc_posted_count = 0
+    flagged_count = 0
+
+    for line in recon.get("lines") or []:
+        name = _norm_item_name(line.get("name"))
+        key = name.lower()
+        row = rows_by_key.get(key)
+        web_closing = _safe_float(row.get("adjusted_closing", 0.0) if row else line.get("web_closing", 0.0), 0.0)
+        physical_qty = _safe_float(line.get("physical_qty", 0.0), 0.0)
+        variance = round(physical_qty - web_closing, 3)
+
+        raw_res = str(line.get("resolution") or "misc_adjust").strip().lower()
+        resolution = "flag_only" if raw_res == "flag_only" else "misc_adjust"
+        reason = re.sub(r"\s+", " ", str(line.get("reason") or "").strip()) or "count_fix"
+
+        applied_line = False
+        if resolution == "flag_only":
+            flagged_count += 1
+        elif variance != 0.0:
+            if row is None:
+                row = {
+                    "name": name,
+                    "unit": _norm_unit(line.get("unit") or "pcs"),
+                    "opening": 0.0,
+                    "inward": 0.0,
+                    "outward": 0.0,
+                    "closing": 0.0,
+                    "misc_qty": 0.0,
+                    "adjusted_closing": 0.0,
+                    "sub_wt": 0.0,
+                    "note": "",
+                    "misc": "",
+                }
+                rows_by_key[key] = row
+                rows_list.append(row)
+
+            row["misc_qty"] = round(_safe_float(row.get("misc_qty", 0.0), 0.0) + variance, 3)
+            row["closing"] = round(_safe_float(row.get("opening", 0.0), 0.0) + _safe_float(row.get("inward", 0.0), 0.0) - _safe_float(row.get("outward", 0.0), 0.0), 3)
+            row["adjusted_closing"] = round(row["closing"] + row["misc_qty"], 3)
+            row["misc"] = f"PHY-REC: {reason}"
+
+            ledger_list.append(
+                {
+                    "id": f"PHY-{clean_id}-{key[:8]}",
+                    "time": now_time,
+                    "name": name,
+                    "type": "MISC",
+                    "qty": variance,
+                    "sub_wt": 0.0,
+                    "note": f"PHY-REC: {reason}",
+                }
+            )
+            applied_line = True
+            misc_posted_count += 1
+
+        updated_lines.append(
+            {
+                "name": name,
+                "unit": _norm_unit(line.get("unit") or (row.get("unit") if row else "pcs")),
+                "web_closing": web_closing,
+                "physical_qty": physical_qty,
+                "variance": variance,
+                "resolution": resolution,
+                "reason": reason,
+                "applied_as_misc": applied_line,
+            }
+        )
+
+    save_daily_stock(
+        godown=godown,
+        date_str=date_str,
+        rows=rows_list,
+        locked=bool(daily.get("locked", False)),
+        force_unlock=force_unlock,
+        actor=actor,
+        misc=str(daily.get("misc") or ""),
+        ledger=ledger_list,
+    )
+
+    update_fields = {
+        "status": "approved",
+        "applied_as_misc": True,
+        "lines": updated_lines,
+        "reviewed_by": actor or "admin",
+        "reviewed_at": now_iso,
+        "review_note": str(review_note or "").strip(),
+        "misc_posted_count": misc_posted_count,
+        "flagged_count": flagged_count,
+    }
+    db.physical_recons.update_one({"recon_id": clean_id}, {"$set": update_fields})
+    updated = db.physical_recons.find_one({"recon_id": clean_id}, {"_id": 0}) or {}
+    updated["idempotent_replay"] = False
+
+    log_audit(
+        actor=actor,
+        action="approve_physical_recon",
+        meta={
+            "recon_id": clean_id,
+            "godown": godown,
+            "date": date_str,
+            "misc_posted_count": misc_posted_count,
+            "flagged_count": flagged_count,
+            "force_unlock": bool(force_unlock),
+        },
+    )
+    return updated
+
+
+def reject_physical_recon(
+    recon_id: str,
+    actor: str = "",
+    review_note: str = "",
+) -> dict[str, Any]:
+    clean_id = (recon_id or "").strip()
+    db = get_db()
+    recon = db.physical_recons.find_one({"recon_id": clean_id})
+    if not recon:
+        raise KeyError(f"Reconciliation '{clean_id}' not found.")
+
+    if recon.get("applied_as_misc") or recon.get("status") == "approved":
+        raise ValueError(f"Reconciliation '{clean_id}' is already approved and cannot be rejected.")
+
+    now_iso = _utc_now_iso()
+    db.physical_recons.update_one(
+        {"recon_id": clean_id},
+        {
+            "$set": {
+                "status": "rejected",
+                "reviewed_by": actor or "admin",
+                "reviewed_at": now_iso,
+                "review_note": str(review_note or "").strip(),
+            }
+        },
+    )
+    updated = db.physical_recons.find_one({"recon_id": clean_id}, {"_id": 0}) or {}
+    log_audit(actor=actor, action="reject_physical_recon", meta={"recon_id": clean_id})
+    return updated
 
 
 # --- Audit Logs ---

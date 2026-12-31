@@ -549,6 +549,189 @@ DASHBOARD_SCRIPT = """
         });
       }
 
+      // --- Physical Stock vs Web Report (Tally only -> Save Pending -> Admin Approve) ---
+      var reconDraftLines = [];
+      var reconRecords = [];
+
+      function initReconDraftFromDaily() {
+        reconDraftLines = dailyRows.map(function(r) {
+          var webClosing = calcAdjusted(r);
+          return {
+            name: r.name,
+            unit: r.unit || "pcs",
+            web_closing: webClosing,
+            physical_qty: webClosing,
+            resolution: "misc_adjust",
+            reason: "count_fix"
+          };
+        });
+      }
+
+      function renderReconTable() {
+        var tbody = document.getElementById("reconBody");
+        if (!tbody) return;
+        if (!reconDraftLines.length) initReconDraftFromDaily();
+        if (!reconDraftLines.length) {
+          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#6b7280;">Tally ke liye items nahi mile.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = reconDraftLines.map(function(ln, idx) {
+          var diff = Number((Number(ln.physical_qty || 0) - Number(ln.web_closing || 0)).toFixed(3));
+          var diffSign = diff > 0 ? "+" : "";
+          return '<tr>' +
+            '<td>' + escHtml(ln.name) + '</td>' +
+            '<td class="num">' + Number(ln.web_closing || 0).toFixed(2) + '</td>' +
+            '<td><input class="num r-phy" data-i="' + idx + '" type="number" step="0.01" value="' + Number(ln.physical_qty || 0) + '" /></td>' +
+            '<td class="num ' + (diff !== 0 ? "neg" : "") + '">' + diffSign + diff.toFixed(2) + '</td>' +
+            '<td><select class="r-res" data-i="' + idx + '">' +
+              '<option value="misc_adjust"' + (ln.resolution === "misc_adjust" ? " selected" : "") + '>MISC Adjust</option>' +
+              '<option value="flag_only"' + (ln.resolution === "flag_only" ? " selected" : "") + '>Flag Only (Bug)</option>' +
+            '</select></td>' +
+            '<td><input class="r-reason" data-i="' + idx + '" value="' + escHtml(ln.reason || "") + '" placeholder="damage / count_fix / calc_mismatch" /></td>' +
+            '<td>' + escHtml(ln.unit || "pcs") + '</td>' +
+          '</tr>';
+        }).join("");
+      }
+
+      function renderReconQueue() {
+        var wrap = document.getElementById("reconQueue");
+        if (!wrap) return;
+        if (!reconRecords.length) {
+          wrap.innerHTML = '<div class="hint">Is godown/date ke liye koi reconciliation record nahi hai.</div>';
+          return;
+        }
+        wrap.innerHTML = reconRecords.map(function(rec) {
+          var st = String(rec.status || "pending").toLowerCase();
+          var lines = Array.isArray(rec.lines) ? rec.lines : [];
+          var diffCount = lines.filter(function(l) { return Number(l.variance || 0) !== 0; }).length;
+          var actions = "";
+          if (role === "admin" && (st === "pending" || st === "draft")) {
+            actions =
+              '<button type="button" class="r-approve" data-id="' + escHtml(rec.recon_id) + '">Approve</button> ' +
+              '<button type="button" class="danger r-reject" data-id="' + escHtml(rec.recon_id) + '">Reject</button>';
+          }
+          return '<div class="kpi" style="margin-bottom:8px;display:block;">' +
+            '<div><strong>' + escHtml(rec.recon_id) + '</strong> | ' + escHtml(rec.date || "") + ' | Status: <strong>' + escHtml(st.toUpperCase()) + '</strong> | Diff items: ' + diffCount + '</div>' +
+            '<div style="color:var(--muted);font-size:12px;margin:4px 0;">By: ' + escHtml(rec.created_by || "-") + (rec.reviewed_by ? (' | Reviewed: ' + escHtml(rec.reviewed_by)) : '') + (rec.note ? (' | Note: ' + escHtml(rec.note)) : '') + '</div>' +
+            (actions ? ('<div style="margin-top:6px;">' + actions + '</div>') : '') +
+          '</div>';
+        }).join("");
+      }
+
+      function refreshReconsFromServer() {
+        var statusFilter = document.getElementById("reconStatusFilter");
+        var stVal = statusFilter ? statusFilter.value : "";
+        var url = "/api/recons?godown=" + encodeURIComponent(activeGodown) +
+          "&date=" + encodeURIComponent(dateInput.value) +
+          (stVal ? ("&status=" + encodeURIComponent(stVal)) : "");
+        return fetch(url, { credentials: "same-origin", headers: authHeaders() })
+          .then(function(res) { return res.ok ? res.json() : null; })
+          .then(function(payload) {
+            if (!payload || !Array.isArray(payload.records)) return;
+            reconRecords = payload.records;
+            renderReconQueue();
+          })
+          .catch(function() {});
+      }
+
+      var reconBodyEl = document.getElementById("reconBody");
+      if (reconBodyEl) {
+        reconBodyEl.addEventListener("input", function(e) {
+          var idx = Number(e.target.getAttribute("data-i"));
+          if (isNaN(idx) || !reconDraftLines[idx]) return;
+          if (e.target.className.indexOf("r-phy") !== -1) {
+            var v = parseFloat(e.target.value);
+            reconDraftLines[idx].physical_qty = isNaN(v) ? 0 : v;
+            renderReconTable();
+          }
+        });
+        reconBodyEl.addEventListener("change", function(e) {
+          var idx = Number(e.target.getAttribute("data-i"));
+          if (isNaN(idx) || !reconDraftLines[idx]) return;
+          if (e.target.className.indexOf("r-res") !== -1) reconDraftLines[idx].resolution = e.target.value;
+          if (e.target.className.indexOf("r-reason") !== -1) reconDraftLines[idx].reason = e.target.value;
+        });
+      }
+
+      var btnReconSavePending = document.getElementById("btnReconSavePending");
+      if (btnReconSavePending) {
+        btnReconSavePending.addEventListener("click", function() {
+          if (!reconDraftLines.length) initReconDraftFromDaily();
+          var noteEl = document.getElementById("reconNote");
+          var noteVal = noteEl ? String(noteEl.value || "").trim() : "";
+          fetch("/api/recons", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: authHeaders(),
+            body: JSON.stringify({
+              godown: activeGodown,
+              date: dateInput.value,
+              status: "pending",
+              note: noteVal,
+              lines: reconDraftLines
+            })
+          })
+          .then(function(res) { return res.json().then(function(d) { return { ok: res.ok, status: res.status, data: d }; }); })
+          .then(function(out) {
+            if (!out.ok) {
+              setStatus("Recon save failed (" + out.status + "): " + (out.data && out.data.detail ? out.data.detail : "error"), true);
+              return;
+            }
+            setStatus("Pending reconciliation saved (" + (out.data.recon ? out.data.recon.recon_id : "") + ")", false);
+            refreshReconsFromServer();
+          })
+          .catch(function() { setStatus("Recon save network error", true); });
+        });
+      }
+
+      var reconQueueEl = document.getElementById("reconQueue");
+      if (reconQueueEl) {
+        reconQueueEl.addEventListener("click", function(e) {
+          var recId = e.target.getAttribute("data-id");
+          if (!recId) return;
+          var isApprove = e.target.className.indexOf("r-approve") !== -1;
+          var isReject = e.target.className.indexOf("r-reject") !== -1;
+          if (!isApprove && !isReject) return;
+          if (role !== "admin") { setStatus("403: Sirf Admin approve/reject kar sakta hai", true); return; }
+
+          var endpoint = "/api/recons/" + encodeURIComponent(recId) + (isApprove ? "/approve" : "/reject");
+          var bodyPayload = isApprove ? { force_unlock: false, review_note: "" } : { review_note: "" };
+
+          fetch(endpoint, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: authHeaders(),
+            body: JSON.stringify(bodyPayload)
+          })
+          .then(function(res) {
+            return res.json().then(function(d) {
+              if (res.status === 423 && isApprove && window.confirm("Day locked hai. Force unlock karke approve karna hai?")) {
+                return fetch(endpoint, {
+                  method: "POST",
+                  credentials: "same-origin",
+                  headers: authHeaders(),
+                  body: JSON.stringify({ force_unlock: true, review_note: "force_unlock_approve" })
+                }).then(function(r2) { return r2.json().then(function(d2) { return { ok: r2.ok, status: r2.status, data: d2 }; }); });
+              }
+              return { ok: res.ok, status: res.status, data: d };
+            });
+          })
+          .then(function(out) {
+            if (!out.ok) {
+              setStatus("Recon action failed (" + out.status + "): " + (out.data && out.data.detail ? out.data.detail : "error"), true);
+              return;
+            }
+            setStatus("Recon " + recId + " " + (isApprove ? "APPROVED (MISC synced)" : "REJECTED"), false);
+            refreshReconsFromServer();
+            refreshFromServer(activeGodown, dateInput.value).then(function() { initReconDraftFromDaily(); renderReconTable(); });
+          })
+          .catch(function() { setStatus("Recon action network error", true); });
+        });
+      }
+
+      var reconStatusFilter = document.getElementById("reconStatusFilter");
+      if (reconStatusFilter) reconStatusFilter.addEventListener("change", refreshReconsFromServer);
+
       function renderDaily() {
         var q = itemKey(searchBox.value || "");
         var tbody = document.getElementById("dailyBody");
@@ -1098,6 +1281,11 @@ DASHBOARD_SCRIPT = """
           if (mode === "monthly") renderReport("monthly");
           if (mode === "yearly") renderReport("yearly");
           if (mode === "period") renderReport("period");
+          if (mode === "recon") {
+            initReconDraftFromDaily();
+            renderReconTable();
+            refreshReconsFromServer();
+          }
           setStatus("Ready (" + activeGodown + " | " + mode + ")", false);
         });
       });
@@ -1527,15 +1715,27 @@ DASHBOARD_SCRIPT = """
         dailyRows = loadDay(activeGodown, dateInput.value);
         ledgerEntries = loadLedger(activeGodown, dateInput.value);
         renderDaily();
+        initReconDraftFromDaily();
+        renderReconTable();
         refreshMasterFromServer(activeGodown).then(function() {
-          refreshFromServer(activeGodown, dateInput.value);
+          refreshFromServer(activeGodown, dateInput.value).then(function() {
+            initReconDraftFromDaily();
+            renderReconTable();
+            refreshReconsFromServer();
+          });
         });
       });
       dateInput.addEventListener("change", function() {
         dailyRows = loadDay(activeGodown, dateInput.value);
         ledgerEntries = loadLedger(activeGodown, dateInput.value);
         renderDaily();
-        refreshFromServer(activeGodown, dateInput.value);
+        initReconDraftFromDaily();
+        renderReconTable();
+        refreshFromServer(activeGodown, dateInput.value).then(function() {
+          initReconDraftFromDaily();
+          renderReconTable();
+          refreshReconsFromServer();
+        });
       });
       if (monthPicker) monthPicker.addEventListener("change", function() { renderReport("monthly"); });
       if (yearPicker) yearPicker.addEventListener("change", function() { renderReport("yearly"); });
@@ -1545,10 +1745,16 @@ DASHBOARD_SCRIPT = """
 
       renderMaster();
       renderDaily();
+      initReconDraftFromDaily();
+      renderReconTable();
       refreshGodownsFromServer().then(function() {
         return refreshMasterFromServer(activeGodown);
       }).then(function() {
         return refreshFromServer(activeGodown, dateInput.value);
+      }).then(function() {
+        initReconDraftFromDaily();
+        renderReconTable();
+        refreshReconsFromServer();
       });
       setStatus("Ready (" + activeGodown + " | " + dateInput.value + ")", false);
     })();

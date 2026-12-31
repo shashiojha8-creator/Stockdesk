@@ -26,15 +26,20 @@ from auth import (
 from storage import (
     DEFAULT_GODOWN,
     _load_dotenv_if_present,
+    approve_physical_recon,
     ensure_indexes_and_seed,
     get_daily_stock,
     get_party_ledger,
+    get_physical_recon,
     get_reports,
     list_godowns,
     list_master_items,
+    list_physical_recons,
     ping_db,
+    reject_physical_recon,
     save_daily_stock,
     save_master_items,
+    save_physical_recon,
     upsert_godown,
 )
 from ui_theme import LOGIN_CSS, DASHBOARD_CSS
@@ -104,6 +109,28 @@ class DailySavePayload(BaseModel):
     locked: bool = False
     force_unlock: bool = False
     misc: str = ""
+
+
+class ReconLinePayload(BaseModel):
+    name: str
+    unit: str = "pcs"
+    web_closing: float | None = None
+    physical_qty: float = 0.0
+    resolution: Literal["misc_adjust", "flag_only"] = "misc_adjust"
+    reason: str = ""
+
+
+class ReconCreatePayload(BaseModel):
+    godown: str = DEFAULT_GODOWN
+    date: str
+    status: Literal["draft", "pending"] = "pending"
+    note: str = ""
+    lines: list[ReconLinePayload] = Field(default_factory=list)
+
+
+class ReconDecisionPayload(BaseModel):
+    force_unlock: bool = False
+    review_note: str = ""
 
 
 @asynccontextmanager
@@ -526,6 +553,140 @@ def api_get_party_ledger(
         from_date=norm_from,
         to_date=norm_to,
     )
+
+
+# --- Physical Stock vs Web Report (Pending / Draft -> Admin Approve) ---
+
+@app.get("/api/recons")
+def api_get_recons(
+    request: Request,
+    godown: str = DEFAULT_GODOWN,
+    date: str = "",
+    status: str = "",
+    limit: int = 50,
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    role = _role_norm(user)
+    if not _check_godown_access(user, role, godown):
+        return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
+    try:
+        norm_date = _normalize_iso_date(date, "date")
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    records = list_physical_recons(
+        godown=godown,
+        date_str=norm_date,
+        status=status,
+        limit=limit,
+    )
+    return {"godown": godown.strip(), "count": len(records), "records": records}
+
+
+@app.post("/api/recons")
+def api_create_recon(
+    payload: ReconCreatePayload,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    role = _role_norm(user)
+    if not _check_godown_access(user, role, payload.godown):
+        return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
+    try:
+        norm_date = _normalize_iso_date(payload.date, "date")
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+    if not norm_date:
+        return JSONResponse(status_code=400, content={"detail": "date (YYYY-MM-DD) is required"})
+    if not payload.lines:
+        return JSONResponse(status_code=400, content={"detail": "At least one reconciliation line is required."})
+
+    doc = save_physical_recon(
+        godown=payload.godown,
+        date_str=norm_date,
+        lines=[line.model_dump() for line in payload.lines],
+        actor=user,
+        note=payload.note.strip(),
+        status=payload.status,
+    )
+    return {"recon": doc}
+
+
+@app.post("/api/recons/{recon_id}/approve")
+def api_approve_recon(
+    recon_id: str,
+    payload: ReconDecisionPayload | None = None,
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    role = _role_norm(user)
+    if role != "admin":
+        return JSONResponse(status_code=403, content={"detail": "Only admin can approve reconciliations."})
+
+    existing = get_physical_recon(recon_id)
+    if not existing:
+        return JSONResponse(status_code=404, content={"detail": "Reconciliation not found."})
+    if not _check_godown_access(user, role, str(existing.get("godown") or DEFAULT_GODOWN)):
+        return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
+
+    force_unlock = bool(payload.force_unlock) if payload else False
+    review_note = payload.review_note.strip() if payload else ""
+
+    try:
+        updated = approve_physical_recon(
+            recon_id=recon_id,
+            actor=user,
+            force_unlock=force_unlock,
+            review_note=review_note,
+        )
+        return {"recon": updated}
+    except PermissionError as exc:
+        return JSONResponse(status_code=423, content={"detail": str(exc)})
+    except KeyError as exc:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+@app.post("/api/recons/{recon_id}/reject")
+def api_reject_recon(
+    recon_id: str,
+    payload: ReconDecisionPayload | None = None,
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    role = _role_norm(user)
+    if role != "admin":
+        return JSONResponse(status_code=403, content={"detail": "Only admin can reject reconciliations."})
+
+    existing = get_physical_recon(recon_id)
+    if not existing:
+        return JSONResponse(status_code=404, content={"detail": "Reconciliation not found."})
+    if not _check_godown_access(user, role, str(existing.get("godown") or DEFAULT_GODOWN)):
+        return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
+
+    review_note = payload.review_note.strip() if payload else ""
+    try:
+        updated = reject_physical_recon(
+            recon_id=recon_id,
+            actor=user,
+            review_note=review_note,
+        )
+        return {"recon": updated}
+    except ValueError as exc:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+    except KeyError as exc:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
 
 
 if __name__ == "__main__":

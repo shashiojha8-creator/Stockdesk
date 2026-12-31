@@ -48,20 +48,27 @@ TRACKER: dict[str, Any] = {
             "daily_stock",
             "stock_movements",  # Phase 2 planned append-only ledger
             "audit_logs",
+            "physical_recons",  # Planned: Physical Stock vs Web Report (draft/pending/approved)
         ],
         "dns_override": ["8.8.8.8", "1.1.1.1"],
         "verified": {
             "ping_db": True,
             "ensure_indexes_and_seed": True,
             "dotenv_path": "/storage/emulated/0/Stock dhanbad/.env",
-            "dotenv_keys_verified": ["MONGODB_URI", "MONGODB_DB", "STOCKDESK_SECRET"],
+            "dotenv_keys_verified": [
+                "MONGODB_URI",
+                "MONGODB_DB",
+                "STOCKDESK_SECRET",
+                "STOCKDESK_SUPPORT_EMAIL",
+                "STOCKDESK_SUPPORT_WHATSAPP",
+            ],
             "utf8_bom": False,
         },
     },
     "files": {
         "main.py": (
             "synced_2026_12_31 (3-tier RBAC, /api/daily + /api/daily/save alias, "
-            "LedgerEntryPayload + DailySavePayload.ledger, _save_daily_compat)"
+            "LedgerEntryPayload + DailySavePayload.ledger, _save_daily_compat, /api/party-ledger)"
         ),
         "auth.py": (
             "patched_contract (role normalization, get_user_godowns(), "
@@ -69,27 +76,29 @@ TRACKER: dict[str, Any] = {
         ),
         "ui_theme.py": (
             "synced_2026_12_31 (.desk-grid, .ledger-filter.active, "
-            ".print-modal, @media print, .mgr-admin-only RBAC CSS)"
+            ".print-modal, @media print, .mgr-admin-only RBAC CSS, "
+            "bottom-right .contact-dock / .contact-pop / .contact-toggle)"
         ),
         "ui_login.py": (
-            "updated_2026_12_29 (exports login_html_str, multi-godown select, "
-            "stock_token/stock_godown/stock_role storage, lowercase import fix)"
+            "synced_2026_12_31 (floating bottom-right Contact Us dock with "
+            "SKJ (SKJ Academy), crash-proof env fallbacks, html.escape, "
+            "multi-godown select, stock_token/stock_godown/stock_role storage)"
         ),
         "dashboard.py": (
             "synced_2026_12_31 (All/Inward/Outward/Misc ledger filters, "
-            "CSV/Excel/Print on Daily/Monthly/Yearly, #printModal)"
+            "CSV/Excel/Print on Daily/Monthly/Yearly, #printModal, clean branding)"
         ),
         "ui_dashboard_ops.py": (
             "synced_2026_12_31 (single-source ledgerEntries, recomputeDailyFromLedger, "
-            "CSV + UTF-8 BOM .xls export, Print Preview, lock/unlock + sync)"
+            "Party/Bill-wise ledger search UI, CSV + UTF-8 BOM .xls export, Print Preview, lock/unlock + sync)"
         ),
         "ui_pages.py": "legacy_reference (split into ui_login.py, dashboard.py, ui_dashboard_ops.py)",
         "storage.py": (
             "synced_2026_12_31 (rows + ledger persistence, _normalize_ledger, "
-            "misc_qty/adjusted_closing, audit_logs.ledger_count)"
+            "misc_qty/adjusted_closing, audit_logs.ledger_count, party ledger query)"
         ),
         ".gitignore": "updated_2026_12_30 (ignores __pycache__/, *.pyc, .env, pwd.py, testrt.py)",
-        "tracker.py": "updated_2026_12_31 (ledger view, CSV/Excel/Print & handoff synced)",
+        "tracker.py": "updated_2026_12_31 (party ledger fe1e075 synced, physical stock recon queued in pending)",
     },
     "completed_work": [
         "Confirmed .env exists at /storage/emulated/0/Stock dhanbad/.env (Pydroid 3 file picker hides dotfiles).",
@@ -108,8 +117,12 @@ TRACKER: dict[str, Any] = {
         "Resolved Stock dhanbad duplicate folder / Termux storage permission mismatch and pushed project files to origin/main (4b61fea..dca4656) while keeping .env ignored via .gitignore.",
         "Deployed FastAPI + MongoDB Atlas app to Render Free Tier (https://stockdesk-pgyu.onrender.com) using plain uvicorn; verified dashboard load (Dhanbad, ADMIN, 0 OPEN).",
         "Cleaned GitHub main branch (ebfb806..5752e9f) via .gitignore and git rm --cached for __pycache__/*.pyc, pwd.py, and testrt.py while keeping .env untracked.",
+        "Added crash-proof bottom-right Contact Us dock on /login with SKJ (SKJ Academy) branding and env-driven Email/WhatsApp links + safe fallbacks in ui_theme.py and ui_login.py.",
+        "Added STOCKDESK_SUPPORT_EMAIL and STOCKDESK_SUPPORT_WHATSAPP to .env and pushed login/theme update to origin/main (commit a5974ca).",
+        "Implemented and pushed Party/Bill-wise Ledger search (Day, Custom Period, Overall scopes, case-insensitive note match, item-wise breakdown, IN/OUT/MISC/Net totals, /api/party-ledger) across storage.py, main.py, ui_dashboard.py, and ui_dashboard_ops.py (commit fe1e075).",
     ],
     "pending_work": [
+        "Physical Stock vs Web Report (Pending/Draft approval flow): snapshot web closing, enter physical counts, calculate variance (physical - web) with reason, save as pending/draft, admin approve -> post MISC entry (PHY-REC: <reason>) with idempotency guard + day-lock/force-unlock check, reject/recount leaves ledger untouched.",
         "Functional persistence test: add Item Master item, Sync From Item Master, add IN/OUT ledger entries, Save Date, refresh, and verify MongoDB Atlas rows + ledger persistence.",
         "Export & Print verification: check downloaded .xls column alignment in Excel/WPS and Print Preview -> window.print() output.",
         "RBAC & reports test: verify operator/manager godown access, Lock Day / Force Unlock behavior, and Monthly/Yearly multi-day roll-up (including missing dates).",
@@ -119,6 +132,7 @@ TRACKER: dict[str, Any] = {
         "Optional GitHub cleanup: remove remaining scratch files (newfile.py, testtt.py, try.py, ttt.py, ww.py) via git rm --cached and push.",
         "Optional future refactor: split ui_dashboard_ops.py into ops_state.js, ops_daily.js, ops_reports.js, and ops_sync.js once flow is stable.",
         "Deferred on stakeholder need: cron/keep-alive job and custom domain mapping.",
+        "Deferred / Final-stage backlog: WhatsApp low-stock alerts (threshold-based, add near final product rollout).",
         "Future company-name branding swap (keep SKJ logo/mark) and optional dashboard slate-indigo backdrop polish.",
         # Phase 2 / Stakeholder Enhancements
         "Phase 2 (Item Master UX): Inline Add Unit during item creation (dropdown + custom input, normalized lowercase/trimmed, duplicate guard, unit lock/warning before altering historical entries).",
@@ -133,6 +147,10 @@ TRACKER: dict[str, Any] = {
             "mongodb_db": "MONGODB_DB",
             "secret_key": "STOCKDESK_SECRET",
             "port": "PORT",
+            "company_name": "STOCKDESK_COMPANY_NAME",
+            "brand_mention": "STOCKDESK_BRAND_MENTION",
+            "support_email": "STOCKDESK_SUPPORT_EMAIL",
+            "support_whatsapp": "STOCKDESK_SUPPORT_WHATSAPP",
         },
         "auth_functions": [
             "verify_password",
@@ -161,6 +179,7 @@ TRACKER: dict[str, Any] = {
             "GET /api/daily",
             "POST /api/daily",
             "POST /api/daily/save",
+            "GET /api/party-ledger",
             "GET /api/reports",
         ],
         "stock_row_keys": [
@@ -203,11 +222,13 @@ TRACKER: dict[str, Any] = {
         "7. No silent drift: MongoDB connect na ho toh startup par clear error do; auto local fallback se data split mat karo.",
         "8. Single-source ledger: Inward/Outward/Misc ledger sirf view filter hai; double-counting se bachne ke liye recomputeDailyFromLedger() ek hi pass mein chale.",
         "9. Clean Python imports: Hamesha lowercase 'from ... import ...' rakho (Capital 'From' se SyntaxError aata hai).",
+        "10. Crash-proof login contact dock: Support email/WhatsApp env vars optional aur validated/escaped rakho; missing/invalid values par UI crash na ho.",
     ],
     "next_steps": [
         "tracker.py run karke ENV CROSS-CHECK me OK verify karo.",
-        "Live URL par Item Master + Sync + IN/OUT Ledger + Save Date persistence test karo.",
+        "Live URL par Item Master + Sync + IN/OUT Ledger + Save Date + Party Ledger search test karo.",
         "Export Excel (.xls) aur Print Preview -> Print check karo.",
+        "Physical Stock vs Web Report (Pending/Draft approval flow) ka schema/API wire karo.",
         "Phase 2 scope freeze karo: Inline Add Unit, stock_movements ledger (auto-unit + live stock hint), Daily -> Monthly -> Yearly roll-up, aur optional party/reason analytics.",
     ],
 }
