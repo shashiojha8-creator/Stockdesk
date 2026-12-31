@@ -1,8 +1,55 @@
 from __future__ import annotations
 
+import html
+import os
+import re
+
 from ui_theme import LOGIN_CSS
 
-COMPANY_NAME = "SKJ StockDesk Enterprise"
+
+def _safe_env(key: str, default: str = "") -> str:
+    try:
+        raw = os.environ.get(key, default)
+        if raw is None:
+            return default
+        return str(raw).strip()
+    except Exception:
+        return default
+
+
+def _build_contact_links() -> str:
+    try:
+        email = _safe_env("STOCKDESK_SUPPORT_EMAIL", "")
+        wa_raw = _safe_env("STOCKDESK_SUPPORT_WHATSAPP", "")
+        wa_digits = re.sub(r"\D+", "", wa_raw)
+
+        links: list[str] = []
+        if email and "@" in email and "." in email.split("@")[-1] and len(email) <= 120:
+            safe_email = html.escape(email, quote=True)
+            links.append(f'<a href="mailto:{safe_email}">Email</a>')
+
+        if 8 <= len(wa_digits) <= 15:
+            safe_wa = html.escape(wa_digits, quote=True)
+            links.append(
+                f'<a href="https://wa.me/{safe_wa}" target="_blank" rel="noopener">WhatsApp</a>'
+            )
+
+        if not links:
+            return '<div class="contact-links"><span>Support info not set</span></div>'
+        return '<div class="contact-links">' + " · ".join(links) + "</div>"
+    except Exception:
+        return '<div class="contact-links"><span>Support info not set</span></div>'
+
+
+COMPANY_NAME = html.escape(
+    _safe_env("STOCKDESK_COMPANY_NAME", "SKJ StockDesk Enterprise") or "SKJ StockDesk Enterprise",
+    quote=True,
+)
+BRAND_MENTION = html.escape(
+    _safe_env("STOCKDESK_BRAND_MENTION", "SKJ (SKJ Academy)") or "SKJ (SKJ Academy)",
+    quote=True,
+)
+CONTACT_LINKS_HTML = _build_contact_links()
 
 login_html_str = f"""<!DOCTYPE html>
 <html lang="en">
@@ -34,6 +81,17 @@ login_html_str = f"""<!DOCTYPE html>
     <button type="submit">Login</button>
     <div class="msg" id="msg"></div>
   </form>
+
+  <div class="contact-dock">
+    <div class="contact-pop" id="contactPop" role="dialog" aria-label="Contact Us">
+      <div class="contact-brand">{BRAND_MENTION}</div>
+      {CONTACT_LINKS_HTML}
+    </div>
+    <button type="button" class="contact-toggle" id="contactBtn" aria-expanded="false" aria-controls="contactPop">
+      Contact Us
+    </button>
+  </div>
+
   <script>
     (function() {{
       var godownEl = document.getElementById("godown");
@@ -43,6 +101,24 @@ login_html_str = f"""<!DOCTYPE html>
           godownEl.value = savedGodown;
         }}
       }} catch (e) {{}}
+
+      var contactBtn = document.getElementById("contactBtn");
+      var contactPop = document.getElementById("contactPop");
+      if (contactBtn && contactPop) {{
+        try {{
+          contactBtn.addEventListener("click", function(ev) {{
+            ev.stopPropagation();
+            var isOpen = contactPop.classList.toggle("open");
+            contactBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+          }});
+          document.addEventListener("click", function(ev) {{
+            if (!contactPop.contains(ev.target) && ev.target !== contactBtn) {{
+              contactPop.classList.remove("open");
+              contactBtn.setAttribute("aria-expanded", "false");
+            }}
+          }});
+        }} catch (err) {{}}
+      }}
 
       document.getElementById("loginForm").addEventListener("submit", function(e) {{
         e.preventDefault();

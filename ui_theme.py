@@ -90,6 +90,64 @@ button {
   cursor: pointer;
 }
 .msg { margin-top: 10px; font-size: 0.85rem; color: var(--danger); min-height: 18px; }
+
+.contact-dock {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.contact-toggle {
+  width: auto;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: rgba(15, 23, 42, 0.92);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 25px rgba(2, 6, 23, 0.45);
+}
+.contact-toggle:hover {
+  border-color: var(--accent);
+}
+.contact-pop {
+  display: none;
+  min-width: 210px;
+  max-width: 260px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid var(--border);
+  box-shadow: 0 14px 32px rgba(2, 6, 23, 0.6);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.contact-pop.open {
+  display: block;
+}
+.contact-brand {
+  color: #e2e8f0;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.contact-links {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.contact-links a {
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 500;
+}
+.contact-links a:hover {
+  text-decoration: underline;
+}
 """
 
 DASHBOARD_CSS = """
