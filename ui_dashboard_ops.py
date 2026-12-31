@@ -59,7 +59,8 @@ DASHBOARD_SCRIPT = """
         return h;
       };
 
-      var UNITS = ["pcs","kg","bag","roll","box","ltr","pair"];
+      var DEFAULT_MIN_STOCK = 10;
+      var UNITS = ["pcs","kg","bag","roll","box","ltr","pair","mtr","set","sheet"];
       var GODOWNS_KEY = "sk_godowns_v6";
       var MASTER_KEY = "sk_master_v6";
       var PREFIX = "sk_daily_v6_";
@@ -93,6 +94,28 @@ DASHBOARD_SCRIPT = """
       monthPicker.value = today.slice(0, 7);
       yearPicker.value = today.slice(0, 4);
 
+      function getMinStock(name, rowObj) {
+        if (rowObj && rowObj.min_stock != null && rowObj.min_stock !== "" && !isNaN(Number(rowObj.min_stock))) {
+          return Math.max(0, Number(rowObj.min_stock));
+        }
+        var target = String(name || "").trim().toLowerCase();
+        for (var i = 0; i < masterItems.length; i++) {
+          if (String(masterItems[i].name || "").trim().toLowerCase() === target) {
+            var ms = Number(masterItems[i].min_stock);
+            if (!isNaN(ms) && ms >= 0) return ms;
+          }
+        }
+        return DEFAULT_MIN_STOCK;
+      }
+
+      function stockStatusClass(qty, name, rowObj) {
+        var q = Number(qty || 0);
+        if (q <= 0) return "stock-out";
+        var minS = getMinStock(name, rowObj);
+        if (q <= minS) return "stock-low";
+        return "stock-ok";
+      }
+
       function dayKey(g, d) { return PREFIX + g + "_" + d; }
       function ledgerKey(g, d) { return LEDGER_PREFIX + g + "_" + d; }
       function lockKey(g, d) { return "sk_lock_v6_" + g + "_" + d; }
@@ -120,7 +143,8 @@ DASHBOARD_SCRIPT = """
         (prevRows || []).forEach(function(r) { map[String(r.name || "").trim().toLowerCase()] = r; });
         return masterItems.map(function(m) {
           var p = map[String(m.name || "").trim().toLowerCase()];
-          return { name: m.name, unit: m.unit || "pcs", opening: p ? calcAdjusted(p) : 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: m.note || "", misc: "" };
+          var ms = (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK;
+          return { name: m.name, unit: m.unit || "pcs", min_stock: ms, opening: p ? calcAdjusted(p) : 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: m.note || "", misc: "" };
         });
       }
       function loadDay(g, target) {
@@ -178,18 +202,16 @@ DASHBOARD_SCRIPT = """
         });
       }
 
-      function unitOpts(sel) {
-        return UNITS.map(function(u) { return '<option value="' + u + '"' + (u === sel ? " selected" : "") + '>' + u + '</option>'; }).join("");
-      }
-
       function renderKPIs() {
-        var inSum = 0, outSum = 0, wtSum = 0, miscSum = 0, neg = 0;
+        var inSum = 0, outSum = 0, wtSum = 0, miscSum = 0, neg = 0, low = 0;
         dailyRows.forEach(function(r) {
           inSum += Number(r.inward || 0);
           outSum += Number(r.outward || 0);
           wtSum += Number(r.sub_wt || 0);
           miscSum += parseMiscNum(r);
-          if (calcAdjusted(r) < 0) neg++;
+          var adj = calcAdjusted(r);
+          if (adj <= 0) neg++;
+          else if (adj <= getMinStock(r.name, r)) low++;
         });
         var lockTag = isDayLocked(activeGodown, dateInput.value) ? "LOCKED" : "OPEN";
         var miscSign = miscSum > 0 ? "+" : "";
@@ -199,8 +221,8 @@ DASHBOARD_SCRIPT = """
           '<div class="kpi"><small>Inward</small><strong>' + inSum.toFixed(2) + '</strong></div>' +
           '<div class="kpi"><small>Outward</small><strong>' + outSum.toFixed(2) + '</strong></div>' +
           '<div class="kpi"><small>Misc (+/-)</small><strong>' + miscSign + miscSum.toFixed(2) + '</strong></div>' +
-          '<div class="kpi"><small>Sub-Wt (kg)</small><strong>' + wtSum.toFixed(3) + '</strong></div>' +
-          '<div class="kpi"><small>Negative / Lock</small><strong style="color:' + (neg ? "#dc2626" : "#15803d") + '">' + neg + ' (' + lockTag + ')</strong></div>';
+          '<div class="kpi"><small>Low / Out</small><strong style="color:' + (neg ? "#dc2626" : (low ? "#b45309" : "#15803d")) + '">' + low + ' / ' + neg + '</strong></div>' +
+          '<div class="kpi"><small>Status</small><strong>' + lockTag + '</strong></div>';
       }
 
       function renderEntrySelect() {
@@ -231,9 +253,11 @@ DASHBOARD_SCRIPT = """
         }
         list.innerHTML = filtered.map(function(r) {
           var avail = calcAdjusted(r);
-          return '<div class="avail-item ' + (avail < 0 ? "low" : "") + '" data-name="' + r.name + '">' +
-            '<div><strong>' + r.name + '</strong><br><small style="color:#6b7280;">' + (r.unit || "pcs") + '</small></div>' +
-            '<strong class="' + (avail < 0 ? "neg" : "") + '">' + avail.toFixed(2) + '</strong>' +
+          var minS = getMinStock(r.name, r);
+          var cls = stockStatusClass(avail, r.name, r);
+          return '<div class="avail-item ' + cls + '" data-name="' + r.name + '" title="Min Stock: ' + minS + '">' +
+            '<div><span class="st-dot ' + cls + '"></span><strong>' + r.name + '</strong><br><small style="color:var(--muted);">' + (r.unit || "pcs") + ' | Min: ' + minS + '</small></div>' +
+            '<strong class="st-qty ' + cls + '">' + avail.toFixed(2) + '</strong>' +
           '</div>';
         }).join("");
       }
@@ -262,6 +286,7 @@ DASHBOARD_SCRIPT = """
           shown++;
 
           var badge = e.type === "IN" ? "IN (+)" : (e.type === "OUT" ? "OUT (-)" : "MISC");
+          var cls = stockStatusClass(running[k], e.name);
           rowsHtml.push(
             '<tr>' +
               '<td>' + (e.time || "-") + '</td>' +
@@ -269,7 +294,7 @@ DASHBOARD_SCRIPT = """
               '<td>' + badge + '</td>' +
               '<td class="num">' + qty.toFixed(2) + '</td>' +
               '<td class="num">' + Number(e.sub_wt || 0).toFixed(3) + '</td>' +
-              '<td class="num closing ' + (running[k] < 0 ? "neg" : "") + '">' + running[k].toFixed(2) + '</td>' +
+              '<td class="num closing ' + cls + '">' + running[k].toFixed(2) + '</td>' +
               '<td>' + (e.note || "") + '</td>' +
               '<td><button type="button" class="danger l-del" data-i="' + idx + '">X</button></td>' +
             '</tr>'
@@ -303,6 +328,8 @@ DASHBOARD_SCRIPT = """
           if (q && String(r.name).toLowerCase().indexOf(q) === -1) return;
           var mVal = parseMiscNum(r);
           var adj = calcAdjusted(r);
+          var minS = getMinStock(r.name, r);
+          var cls = stockStatusClass(adj, r.name, r);
           html += '<tr>' +
             '<td>' + (i + 1) + '</td>' +
             '<td>' + r.name + '</td>' +
@@ -313,7 +340,7 @@ DASHBOARD_SCRIPT = """
             '<td><input class="num d-misc" data-i="' + i + '" type="number" step="0.01" value="' + mVal + '" /></td>' +
             '<td><input class="num d-wt" data-i="' + i + '" type="number" step="0.001" value="' + (r.sub_wt || 0) + '" /></td>' +
             '<td><input class="d-note" data-i="' + i + '" value="' + (r.note || "") + '" /></td>' +
-            '<td class="num closing ' + (adj < 0 ? "neg" : "") + '" title="Base: ' + calcClosing(r) + ' | Misc: ' + mVal + '">' + adj + '</td>' +
+            '<td class="num closing ' + cls + '" title="Base: ' + calcClosing(r) + ' | Misc: ' + mVal + ' | Min: ' + minS + '">' + adj + '</td>' +
             '<td><button type="button" class="danger d-del admin-only" data-i="' + i + '">X</button></td>' +
           '</tr>';
         });
@@ -327,15 +354,17 @@ DASHBOARD_SCRIPT = """
       function renderMaster() {
         var tbody = document.getElementById("masterBody");
         if (!masterItems.length) {
-          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#6b7280;">Abhi koi item nahi hai. Upar se items add karte jao.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#6b7280;">Abhi koi item nahi hai. Upar se items add karte jao.</td></tr>';
           return;
         }
         var html = "";
         masterItems.forEach(function(m, i) {
+          var ms = (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK;
           html += '<tr>' +
             '<td>' + (i + 1) + '</td>' +
             '<td><input class="m-name" data-i="' + i + '" value="' + m.name + '" /></td>' +
-            '<td><select class="m-unit" data-i="' + i + '">' + unitOpts(m.unit || "pcs") + '</select></td>' +
+            '<td><input class="m-unit" data-i="' + i + '" value="' + (m.unit || "pcs") + '" /></td>' +
+            '<td><input class="num m-min" data-i="' + i + '" type="number" step="0.01" min="0" value="' + ms + '" /></td>' +
             '<td><input class="m-note" data-i="' + i + '" value="' + (m.note || "") + '" /></td>' +
             '<td><button type="button" class="danger m-del admin-only" data-i="' + i + '">X</button></td>' +
           '</tr>';
@@ -495,19 +524,34 @@ DASHBOARD_SCRIPT = """
             force_unlock: !!forceUnlock
           })
         }).then(function(res) {
-          if (res.status === 423) { setStatus("423: Server lock active (" + targetDate + ")", true); return { ok: false, status: 423 }; }
-          if (res.status === 403) { setStatus("403: Permission denied by server", true); return { ok: false, status: 403 }; }
-          if (res.status === 400) {
-            return res.json().catch(function() { return {}; }).then(function(d) {
-              setStatus("400: " + (d.detail || "Invalid payload"), true);
-              return { ok: false, status: 400 };
-            });
+          return res.text().then(function(txt) {
+            var data = {};
+            try { data = txt ? JSON.parse(txt) : {}; } catch (e) {}
+            if (res.status === 423) { setStatus("423: Server lock active (" + targetDate + ")", true); return { ok: false, status: 423, data: data }; }
+            if (res.status === 403) { setStatus("403: Permission denied by server", true); return { ok: false, status: 403, data: data }; }
+            if (res.status === 401) { setStatus("401: Session expired — re-login karo", true); return { ok: false, status: 401, data: data }; }
+            if (res.status === 400) { setStatus("400: " + (data.detail || txt || "Invalid payload"), true); return { ok: false, status: 400, data: data }; }
+            if (!res.ok) { setStatus("Save failed (" + res.status + "): " + (data.detail || txt || "Server error"), true); return { ok: false, status: res.status, data: data }; }
+            return { ok: true, status: res.status, data: data };
+          });
+        }).catch(function(err) {
+          setStatus("Network error: local save hua, server unreachable (" + (err && err.message ? err.message : "") + ")", true);
+          return { ok: false, status: 0, data: {} };
+        });
+      }
+
+      // Custom unit toggle in Item Master
+      var masterUnitSel = document.getElementById("masterUnit");
+      var masterUnitCustom = document.getElementById("masterUnitCustom");
+      if (masterUnitSel && masterUnitCustom) {
+        masterUnitSel.addEventListener("change", function() {
+          if (masterUnitSel.value === "__custom__") {
+            masterUnitCustom.style.display = "inline-block";
+            masterUnitCustom.focus();
+          } else {
+            masterUnitCustom.style.display = "none";
+            masterUnitCustom.value = "";
           }
-          if (!res.ok) { setStatus("Server error (" + res.status + ")", true); return { ok: false, status: res.status }; }
-          return { ok: true, status: res.status };
-        }).catch(function() {
-          setStatus("Offline/local save only (server unreachable)", true);
-          return { ok: false, status: 0 };
         });
       }
 
@@ -603,17 +647,26 @@ DASHBOARD_SCRIPT = """
         var nameEl = document.getElementById("masterName");
         var name = nameEl.value.trim();
         if (!name) { setStatus("Item naam daalo", true); return; }
-        var unit = document.getElementById("masterUnit").value;
+        var unitVal = document.getElementById("masterUnit").value;
+        var unit = unitVal === "__custom__" ? (document.getElementById("masterUnitCustom").value || "").trim() : unitVal;
+        if (!unit) { setStatus("Custom unit daalo", true); return; }
+        var minRaw = document.getElementById("masterMinStock").value;
+        var minStock = (minRaw !== "" && !isNaN(Number(minRaw))) ? Math.max(0, Number(minRaw)) : DEFAULT_MIN_STOCK;
         var note = document.getElementById("masterNote").value.trim();
-        masterItems.push({ name: name, unit: unit, note: note });
+
+        masterItems.push({ name: name, unit: unit, min_stock: minStock, note: note });
         setS(MASTER_KEY, JSON.stringify(masterItems));
         nameEl.value = "";
         document.getElementById("masterNote").value = "";
+        document.getElementById("masterMinStock").value = "";
+        if (masterUnitCustom) { masterUnitCustom.value = ""; masterUnitCustom.style.display = "none"; }
+        if (masterUnitSel) masterUnitSel.value = "pcs";
+
         renderMaster();
         var exists = dailyRows.some(function(r) { return String(r.name).toLowerCase() === name.toLowerCase(); });
-        if (!exists) dailyRows.push({ name: name, unit: unit, opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: note, misc: "" });
+        if (!exists) dailyRows.push({ name: name, unit: unit, min_stock: minStock, opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: note, misc: "" });
         renderDaily();
-        setStatus("Added to Master: " + name, false);
+        setStatus("Added to Master: " + name + " (" + unit + ", Min: " + minStock + ")", false);
       });
 
       document.getElementById("masterBody").addEventListener("change", function(e) {
@@ -621,9 +674,14 @@ DASHBOARD_SCRIPT = """
         var i = Number(e.target.getAttribute("data-i"));
         if (isNaN(i) || !masterItems[i]) return;
         if (e.target.className.indexOf("m-name") !== -1) masterItems[i].name = e.target.value.trim();
-        if (e.target.className.indexOf("m-unit") !== -1) masterItems[i].unit = e.target.value;
+        if (e.target.className.indexOf("m-unit") !== -1) masterItems[i].unit = e.target.value.trim() || "pcs";
+        if (e.target.className.indexOf("m-min") !== -1) {
+          var mv = Number(e.target.value);
+          masterItems[i].min_stock = (!isNaN(mv) && mv >= 0) ? mv : DEFAULT_MIN_STOCK;
+        }
         if (e.target.className.indexOf("m-note") !== -1) masterItems[i].note = e.target.value;
         setS(MASTER_KEY, JSON.stringify(masterItems));
+        renderDaily();
       });
 
       document.getElementById("masterBody").addEventListener("click", function(e) {
@@ -662,8 +720,10 @@ DASHBOARD_SCRIPT = """
         var map = {};
         dailyRows.forEach(function(r) { map[String(r.name).toLowerCase()] = r; });
         dailyRows = masterItems.map(function(m) {
+          var ms = (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK;
           var ex = map[String(m.name).toLowerCase()];
-          return ex || { name: m.name, unit: m.unit || "pcs", opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: m.note || "", misc: "" };
+          if (ex) return Object.assign({}, ex, { min_stock: ms });
+          return { name: m.name, unit: m.unit || "pcs", min_stock: ms, opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: m.note || "", misc: "" };
         });
         recomputeDailyFromLedger();
         renderDaily();
@@ -677,7 +737,7 @@ DASHBOARD_SCRIPT = """
         prev.rows.forEach(function(r) { map[String(r.name).toLowerCase()] = r; });
         dailyRows = dailyRows.map(function(r) {
           var p = map[String(r.name).toLowerCase()];
-          return p ? { name: r.name, unit: r.unit, opening: calcAdjusted(p), inward: r.inward, outward: r.outward, sub_wt: r.sub_wt, misc_qty: r.misc_qty, note: r.note, misc: "" } : r;
+          return p ? Object.assign({}, r, { opening: calcAdjusted(p) }) : r;
         });
         recomputeDailyFromLedger();
         setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
@@ -686,6 +746,7 @@ DASHBOARD_SCRIPT = """
       });
 
       document.getElementById("btnSaveDate").addEventListener("click", function() {
+        var btn = this;
         var targetDate = dateInput.value;
         var locked = isDayLocked(activeGodown, targetDate);
         var forceUnlock = false;
@@ -712,13 +773,23 @@ DASHBOARD_SCRIPT = """
         }
         setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
         saveLedger(activeGodown, targetDate, ledgerEntries);
+
+        btn.disabled = true;
+        btn.textContent = "Saving...";
+        setStatus("Saving " + activeGodown + " (" + targetDate + ")...", false);
+
         var nextLocked = forceUnlock ? false : locked;
         syncDailyToServer(targetDate, nextLocked, forceUnlock, miscReason).then(function(res) {
           if (res && res.ok) {
             if (forceUnlock) setS(lockKey(activeGodown, targetDate), "0");
             renderKPIs();
-            setStatus("Saved " + activeGodown + " (" + targetDate + ")", false);
+            var t = new Date().toTimeString().slice(0, 8);
+            var tag = (res.data && (res.data.storage || res.data.status)) ? (" [" + (res.data.storage || res.data.status) + "]") : "";
+            setStatus("Saved to server: " + activeGodown + " (" + targetDate + ") @ " + t + tag, false);
           }
+        }).finally(function() {
+          btn.disabled = false;
+          btn.textContent = "Save Date";
         });
       });
 

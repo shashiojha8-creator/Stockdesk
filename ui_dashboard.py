@@ -132,7 +132,7 @@ stock_html_str = f"""<!DOCTYPE html>
     <div class="panel" id="panel-master">
       <div class="add-row admin-only" style="margin-top:0;margin-bottom:12px;">
         <input type="text" id="masterName" placeholder="Item name (e.g. Zinc Ingot, Tape)" style="flex:1;min-width:180px;" />
-        <select id="masterUnit" style="width:95px;">
+        <select id="masterUnit" style="width:120px;">
           <option value="pcs">pcs</option>
           <option value="kg">kg</option>
           <option value="bag">bag</option>
@@ -140,7 +140,13 @@ stock_html_str = f"""<!DOCTYPE html>
           <option value="box">box</option>
           <option value="ltr">ltr</option>
           <option value="pair">pair</option>
+          <option value="mtr">mtr</option>
+          <option value="set">set</option>
+          <option value="sheet">sheet</option>
+          <option value="__custom__">Other / Custom</option>
         </select>
+        <input type="text" id="masterUnitCustom" placeholder="Custom unit" style="width:115px;display:none;" />
+        <input type="number" id="masterMinStock" step="0.01" min="0" placeholder="Min Stock (10)" style="width:125px;" />
         <input type="text" id="masterNote" placeholder="Default note / wt" style="width:160px;" />
         <button type="button" id="btnAddMaster">+ Add To Master</button>
       </div>
@@ -150,7 +156,8 @@ stock_html_str = f"""<!DOCTYPE html>
             <tr>
               <th style="width:52px">S.l</th>
               <th>Item Name</th>
-              <th style="width:95px">Unit</th>
+              <th style="width:110px">Unit</th>
+              <th style="width:105px">Min Stock</th>
               <th>Default Note</th>
               <th style="width:70px">Action</th>
             </tr>
