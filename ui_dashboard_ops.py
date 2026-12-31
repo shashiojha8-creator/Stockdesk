@@ -372,6 +372,183 @@ DASHBOARD_SCRIPT = """
         tbody.innerHTML = rowsHtml.join("");
       }
 
+      // --- Party / Bill Ledger Search (Day / Custom / Overall, note-only match, item-wise breakdown) ---
+      var partySearchInput = document.getElementById("partySearchInput");
+      var partyScopeSelect = document.getElementById("partyScopeSelect");
+      var partyFromDate = document.getElementById("partyFromDate");
+      var partyToDate = document.getElementById("partyToDate");
+      var lastPartyEntries = [];
+
+      function togglePartyDates() {
+        var isCustom = partyScopeSelect && partyScopeSelect.value === "custom";
+        if (partyFromDate) {
+          partyFromDate.style.display = isCustom ? "inline-block" : "none";
+          if (!partyFromDate.value) partyFromDate.value = today.slice(0, 8) + "01";
+        }
+        if (partyToDate) {
+          partyToDate.style.display = isCustom ? "inline-block" : "none";
+          if (!partyToDate.value) partyToDate.value = today;
+        }
+      }
+      togglePartyDates();
+
+      function collectLocalPartyEntries(qLower, scope, dCur, fDate, tDate) {
+        var prefix = LEDGER_PREFIX + activeGodown + "_";
+        var dates = keysS()
+          .filter(function(k) { return k && k.indexOf(prefix) === 0; })
+          .map(function(k) { return k.slice(prefix.length); })
+          .sort()
+          .filter(function(d) {
+            if (scope === "day") return d === dCur;
+            if (scope === "custom") return (!fDate || d >= fDate) && (!tDate || d <= tDate);
+            return true;
+          });
+
+        var out = [];
+        dates.forEach(function(d) {
+          var arr = loadLedger(activeGodown, d);
+          arr.forEach(function(e) {
+            var note = String(e.note || "").trim();
+            if (qLower && note.toLowerCase().indexOf(qLower) === -1) return;
+            out.push({
+              date: d,
+              time: e.time || "-",
+              name: normItemName(e.name),
+              type: String(e.type || "OUT").toUpperCase(),
+              qty: Number(e.qty || 0),
+              sub_wt: Number(e.sub_wt || 0),
+              note: note
+            });
+          });
+        });
+        return out;
+      }
+
+      function renderPartyLedgerResult(payload) {
+        var wrap = document.getElementById("partyResultWrap");
+        var tbody = document.getElementById("partyLedgerBody");
+        var sumEl = document.getElementById("partySummary");
+        var strip = document.getElementById("partyItemsStrip");
+        if (!wrap || !tbody || !sumEl) return;
+
+        var entries = (payload && Array.isArray(payload.entries)) ? payload.entries : [];
+        lastPartyEntries = entries;
+
+        var inSum = 0, outSum = 0, miscSum = 0, wtSum = 0;
+        var itemMap = {};
+        entries.forEach(function(e) {
+          var qty = Number(e.qty || 0);
+          var wt = Number(e.sub_wt || 0);
+          wtSum += wt;
+          var k = itemKey(e.name);
+          if (!itemMap[k]) itemMap[k] = { name: e.name, inQ: 0, outQ: 0, miscQ: 0 };
+          if (e.type === "IN") { inSum += qty; itemMap[k].inQ += qty; }
+          else if (e.type === "OUT") { outSum += qty; itemMap[k].outQ += qty; }
+          else { miscSum += qty; itemMap[k].miscQ += qty; }
+        });
+
+        var itemKeys = Object.keys(itemMap);
+        var net = inSum - outSum + miscSum;
+        sumEl.textContent =
+          "Matches: " + entries.length +
+          " | Items: " + itemKeys.length +
+          " | IN: " + inSum.toFixed(2) +
+          " | OUT: " + outSum.toFixed(2) +
+          " | MISC: " + miscSum.toFixed(2) +
+          " | Wt: " + wtSum.toFixed(3) +
+          " | Net: " + net.toFixed(2);
+
+        if (strip) {
+          strip.innerHTML = itemKeys.map(function(k) {
+            var it = itemMap[k];
+            return '<span class="role-badge">' + escHtml(it.name) + ': +' + it.inQ.toFixed(1) + ' / -' + it.outQ.toFixed(1) + '</span>';
+          }).join("");
+        }
+
+        wrap.style.display = "block";
+        if (!entries.length) {
+          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#6b7280;">Is party/bill note ke liye koi entry nahi mili.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = entries.map(function(e) {
+          return '<tr>' +
+            '<td>' + escHtml(e.date) + '</td>' +
+            '<td>' + escHtml(e.time) + '</td>' +
+            '<td>' + escHtml(e.name) + '</td>' +
+            '<td>' + escHtml(e.type) + '</td>' +
+            '<td class="num">' + Number(e.qty || 0).toFixed(2) + '</td>' +
+            '<td class="num">' + Number(e.sub_wt || 0).toFixed(3) + '</td>' +
+            '<td>' + escHtml(e.note || "") + '</td>' +
+          '</tr>';
+        }).join("");
+      }
+
+      function runPartyLedgerSearch() {
+        var qRaw = partySearchInput ? String(partySearchInput.value || "").trim() : "";
+        var qLower = qRaw.toLowerCase();
+        var scope = partyScopeSelect ? partyScopeSelect.value : "overall";
+        var dCur = dateInput.value;
+        var fDate = partyFromDate ? String(partyFromDate.value || "").trim() : "";
+        var tDate = partyToDate ? String(partyToDate.value || "").trim() : "";
+
+        if (scope === "custom" && (!fDate || !tDate || fDate > tDate)) {
+          setStatus("Custom period ke liye valid From aur To dates do", true);
+          return;
+        }
+
+        var localEntries = collectLocalPartyEntries(qLower, scope, dCur, fDate, tDate);
+        renderPartyLedgerResult({ entries: localEntries });
+
+        var url = "/api/party-ledger?godown=" + encodeURIComponent(activeGodown) +
+          "&scope=" + encodeURIComponent(scope) +
+          "&q=" + encodeURIComponent(qRaw) +
+          "&date=" + encodeURIComponent(dCur) +
+          "&from=" + encodeURIComponent(fDate) +
+          "&to=" + encodeURIComponent(tDate);
+
+        fetch(url, { credentials: "same-origin", headers: authHeaders() })
+          .then(function(res) { return res.ok ? res.json() : null; })
+          .then(function(payload) {
+            if (payload && Array.isArray(payload.entries)) {
+              renderPartyLedgerResult(payload);
+            }
+          })
+          .catch(function() {});
+      }
+
+      if (partyScopeSelect) partyScopeSelect.addEventListener("change", togglePartyDates);
+      var btnPartySearch = document.getElementById("btnPartySearch");
+      if (btnPartySearch) btnPartySearch.addEventListener("click", runPartyLedgerSearch);
+      if (partySearchInput) {
+        partySearchInput.addEventListener("keydown", function(e) {
+          if (e.key === "Enter") runPartyLedgerSearch();
+        });
+      }
+      var btnPartyClear = document.getElementById("btnPartyClear");
+      if (btnPartyClear) {
+        btnPartyClear.addEventListener("click", function() {
+          if (partySearchInput) partySearchInput.value = "";
+          lastPartyEntries = [];
+          var wrap = document.getElementById("partyResultWrap");
+          var strip = document.getElementById("partyItemsStrip");
+          var sumEl = document.getElementById("partySummary");
+          if (wrap) wrap.style.display = "none";
+          if (strip) strip.innerHTML = "";
+          if (sumEl) sumEl.textContent = "Party ledger idle — note se search karo (Day / Custom / Overall).";
+        });
+      }
+      var btnPartyExportCsv = document.getElementById("btnPartyExportCsv");
+      if (btnPartyExportCsv) {
+        btnPartyExportCsv.addEventListener("click", function() {
+          if (!lastPartyEntries.length) { setStatus("Export ke liye pehle party ledger search karo", true); return; }
+          var lines = ["Date,Time,Item,Type,Qty,Wt_kg,Note"];
+          lastPartyEntries.forEach(function(e) {
+            lines.push('"' + e.date + '","' + e.time + '","' + e.name + '",' + e.type + ',' + e.qty + ',' + e.sub_wt + ',"' + String(e.note || "").replace(/"/g, '""') + '"');
+          });
+          downloadCSV("party_ledger_" + activeGodown + "_" + (partyScopeSelect ? partyScopeSelect.value : "overall") + ".csv", lines);
+        });
+      }
+
       function renderDaily() {
         var q = itemKey(searchBox.value || "");
         var tbody = document.getElementById("dailyBody");
@@ -894,7 +1071,6 @@ DASHBOARD_SCRIPT = """
           .catch(function() {});
       }
 
-      // Custom unit toggle in Item Master
       var masterUnitSel = document.getElementById("masterUnit");
       var masterUnitCustom = document.getElementById("masterUnitCustom");
       if (masterUnitSel && masterUnitCustom) {

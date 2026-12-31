@@ -74,6 +74,40 @@ stock_html_str = f"""<!DOCTYPE html>
             </div>
           </div>
 
+          <div class="entry-card" id="partyLedgerCard" style="margin-bottom:12px;">
+            <div class="entry-row" style="align-items:center;gap:8px;flex-wrap:wrap;">
+              <input type="text" id="partySearchInput" placeholder="Party / bill search (note only)..." style="flex:1;min-width:180px;" />
+              <select id="partyScopeSelect" style="width:125px;">
+                <option value="day">Day</option>
+                <option value="custom">Custom Period</option>
+                <option value="overall" selected>Overall</option>
+              </select>
+              <input type="date" id="partyFromDate" style="display:none;width:142px;" />
+              <input type="date" id="partyToDate" style="display:none;width:142px;" />
+              <button type="button" id="btnPartySearch">Search Party</button>
+              <button type="button" class="secondary" id="btnPartyClear">Clear</button>
+              <button type="button" class="secondary" id="btnPartyExportCsv">Export CSV</button>
+            </div>
+            <div class="hint" id="partySummary" style="margin-top:8px;">Party ledger idle — note se search karo (Day / Custom / Overall).</div>
+            <div id="partyItemsStrip" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;"></div>
+            <div class="table-wrap" id="partyResultWrap" style="display:none;margin-top:8px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:96px">Date</th>
+                    <th style="width:68px">Time</th>
+                    <th>Item</th>
+                    <th style="width:76px">Type</th>
+                    <th class="num" style="width:86px">Qty</th>
+                    <th class="num" style="width:86px">Wt (kg)</th>
+                    <th>Party / Note</th>
+                  </tr>
+                </thead>
+                <tbody id="partyLedgerBody"></tbody>
+              </table>
+            </div>
+          </div>
+
           <div class="controls" style="justify-content:space-between;margin-bottom:8px;">
             <div class="tabs" style="margin:0;">
               <button type="button" class="secondary ledger-filter active" data-filter="ALL">All Entries</button>

@@ -28,6 +28,7 @@ from storage import (
     _load_dotenv_if_present,
     ensure_indexes_and_seed,
     get_daily_stock,
+    get_party_ledger,
     get_reports,
     list_godowns,
     list_master_items,
@@ -480,6 +481,51 @@ def api_get_reports(
         "count": len(docs),
         "records": docs,
     }
+
+
+@app.get("/api/party-ledger")
+def api_get_party_ledger(
+    request: Request,
+    godown: str = DEFAULT_GODOWN,
+    q: str = "",
+    scope: str = "overall",
+    date: str = "",
+    from_q: str = Query(default="", alias="from"),
+    to_q: str = Query(default="", alias="to"),
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    role = _role_norm(user)
+    if not _check_godown_access(user, role, godown):
+        return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
+
+    norm_scope = (scope or "overall").strip().lower()
+    try:
+        if norm_scope == "day":
+            d_clean = _normalize_iso_date(date, "date")
+            if not d_clean:
+                return JSONResponse(status_code=400, content={"detail": "Day scope requires date (YYYY-MM-DD)."})
+            norm_from, norm_to = d_clean, d_clean
+        elif norm_scope == "custom":
+            norm_from = _normalize_iso_date(from_q, "from")
+            norm_to = _normalize_iso_date(to_q, "to")
+            if not norm_from or not norm_to:
+                return JSONResponse(status_code=400, content={"detail": "Custom scope requires from and to dates."})
+            if norm_from > norm_to:
+                return JSONResponse(status_code=400, content={"detail": "'from' date cannot be after 'to' date."})
+        else:
+            norm_from, norm_to = "", ""
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    return get_party_ledger(
+        godown=godown,
+        party_query=q,
+        from_date=norm_from,
+        to_date=norm_to,
+    )
 
 
 if __name__ == "__main__":

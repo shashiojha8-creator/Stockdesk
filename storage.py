@@ -503,6 +503,85 @@ def get_reports(godown: str, from_date: str, to_date: str) -> list[dict[str, Any
     return list(get_db().daily_stock.find(query, {"_id": 0}).sort("date", ASCENDING))
 
 
+def get_party_ledger(
+    godown: str,
+    party_query: str = "",
+    from_date: str = "",
+    to_date: str = "",
+) -> dict[str, Any]:
+    clean_q = re.sub(r"\s+", " ", (party_query or "").strip()).lower()
+    docs = get_reports(godown=godown, from_date=from_date, to_date=to_date)
+
+    entries: list[dict[str, Any]] = []
+    item_totals: dict[str, dict[str, Any]] = {}
+    in_sum = 0.0
+    out_sum = 0.0
+    misc_sum = 0.0
+    wt_sum = 0.0
+    dates_matched: set[str] = set()
+
+    for doc in docs:
+        d_str = str(doc.get("date") or "")
+        for raw in doc.get("ledger") or []:
+            note = str(raw.get("note") or "").strip()
+            if clean_q and clean_q not in note.lower():
+                continue
+            name = _norm_item_name(raw.get("name"))
+            if not name:
+                continue
+            etype = str(raw.get("type") or "OUT").strip().upper()
+            if etype not in ("IN", "OUT", "MISC"):
+                etype = "OUT"
+            qty = round(float(raw.get("qty") or 0.0), 3)
+            wt = round(float(raw.get("sub_wt") or 0.0), 3)
+            entry = {
+                "date": d_str,
+                "time": str(raw.get("time") or "-"),
+                "name": name,
+                "type": etype,
+                "qty": qty,
+                "sub_wt": wt,
+                "note": note,
+            }
+            entries.append(entry)
+            dates_matched.add(d_str)
+            wt_sum = round(wt_sum + wt, 3)
+
+            key = name.lower()
+            if key not in item_totals:
+                item_totals[key] = {"name": name, "in": 0.0, "out": 0.0, "misc": 0.0, "wt": 0.0, "count": 0}
+            item_totals[key]["count"] += 1
+            item_totals[key]["wt"] = round(item_totals[key]["wt"] + wt, 3)
+
+            if etype == "IN":
+                in_sum = round(in_sum + qty, 3)
+                item_totals[key]["in"] = round(item_totals[key]["in"] + qty, 3)
+            elif etype == "OUT":
+                out_sum = round(out_sum + qty, 3)
+                item_totals[key]["out"] = round(item_totals[key]["out"] + qty, 3)
+            else:
+                misc_sum = round(misc_sum + qty, 3)
+                item_totals[key]["misc"] = round(item_totals[key]["misc"] + qty, 3)
+
+    items_summary = sorted(item_totals.values(), key=lambda x: x["name"].lower())
+    return {
+        "godown": (godown or DEFAULT_GODOWN).strip(),
+        "query": party_query.strip(),
+        "from": from_date,
+        "to": to_date,
+        "match_count": len(entries),
+        "days_count": len(dates_matched),
+        "items_count": len(items_summary),
+        "in_total": in_sum,
+        "out_total": out_sum,
+        "misc_total": misc_sum,
+        "wt_total": wt_sum,
+        "net_total": round(in_sum - out_sum + misc_sum, 3),
+        "items_summary": items_summary,
+        "entries": entries,
+    }
+
+
 # --- Audit Logs ---
 
 def log_audit(actor: str, action: str, meta: dict[str, Any] | None = None) -> None:
