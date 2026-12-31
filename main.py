@@ -62,8 +62,10 @@ class GodownPayload(BaseModel):
 
 class MasterItemPayload(BaseModel):
     name: str
-    unit: str = "KG"
+    unit: str = "pcs"
+    min_stock: float = 10.0
     sub_wt: float = 0.0
+    note: str = ""
 
 
 class MasterSavePayload(BaseModel):
@@ -148,6 +150,56 @@ def _normalize_iso_date(val: str, field_name: str) -> str:
     if not DATE_RE.match(clean):
         raise ValueError(f"{field_name} must be in YYYY-MM-DD format.")
     return clean
+
+
+def _norm_item_name(val: str) -> str:
+    return re.sub(r"\s+", " ", (val or "").strip())
+
+
+def _norm_unit(val: str) -> str:
+    clean = re.sub(r"\s+", " ", (val or "").strip()).lower()
+    return clean or "pcs"
+
+
+def _dedupe_master_items(raw_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    deduped: list[dict[str, Any]] = []
+    index_by_key: dict[str, int] = {}
+    for item in raw_items:
+        name = _norm_item_name(str(item.get("name") or ""))
+        key = name.lower()
+        if not key:
+            continue
+        unit = _norm_unit(str(item.get("unit") or ""))
+        min_raw = item.get("min_stock", 10.0)
+        try:
+            min_stock = max(0.0, float(min_raw))
+        except (TypeError, ValueError):
+            min_stock = 10.0
+        try:
+            sub_wt = float(item.get("sub_wt") or 0.0)
+        except (TypeError, ValueError):
+            sub_wt = 0.0
+        note = str(item.get("note") or "").strip()
+
+        entry = {
+            "name": name,
+            "unit": unit,
+            "min_stock": min_stock,
+            "sub_wt": sub_wt,
+            "note": note,
+        }
+        if key in index_by_key:
+            existing = deduped[index_by_key[key]]
+            if item.get("unit"):
+                existing["unit"] = unit
+            existing["min_stock"] = min_stock
+            existing["sub_wt"] = sub_wt
+            if note:
+                existing["note"] = note
+        else:
+            index_by_key[key] = len(deduped)
+            deduped.append(entry)
+    return deduped
 
 
 def _save_daily_compat(
@@ -299,9 +351,10 @@ def api_post_master(
         return JSONResponse(status_code=403, content={"detail": "Only admin or manager can edit Item Master."})
     if not _check_godown_access(user, role, payload.godown):
         return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
+    cleaned_items = _dedupe_master_items([item.model_dump() for item in payload.items])
     items = save_master_items(
         godown=payload.godown,
-        items=[item.model_dump() for item in payload.items],
+        items=cleaned_items,
         actor=user,
     )
     return {"godown": payload.godown.strip(), "items": items}

@@ -10,6 +10,7 @@ stock_html_str = f"""<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SKJ StockDesk - Stock Register</title>
   <style>{DASHBOARD_CSS}</style>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body data-role="operator">
   <div class="container">
@@ -131,7 +132,7 @@ stock_html_str = f"""<!DOCTYPE html>
     </div>
 
     <div class="panel" id="panel-master">
-      <div class="add-row mgr-admin-only" style="margin-top:0;margin-bottom:12px;">
+      <div class="add-row mgr-admin-only" style="margin-top:0;margin-bottom:10px;">
         <input type="text" id="masterName" placeholder="Item name (e.g. Zinc Ingot, Tape)" style="flex:1;min-width:180px;" />
         <select id="masterUnit" style="width:120px;">
           <option value="pcs">pcs</option>
@@ -150,6 +151,11 @@ stock_html_str = f"""<!DOCTYPE html>
         <input type="number" id="masterMinStock" step="0.01" min="0" placeholder="Min Stock (10)" style="width:125px;" />
         <input type="text" id="masterNote" placeholder="Default note / wt" style="width:160px;" />
         <button type="button" id="btnAddMaster">+ Add To Master</button>
+      </div>
+      <div class="controls mgr-admin-only" style="margin-bottom:12px;">
+        <input type="file" id="masterExcelFile" accept=".xlsx,.xls,.csv" style="max-width:270px;" />
+        <button type="button" class="secondary" id="btnImportMasterExcel">Import Excel (Item + Unit)</button>
+        <span class="hint" style="margin:0;">Columns: Item / Name, Unit (auto strip &amp; case-insensitive dedupe)</span>
       </div>
       <div class="table-wrap">
         <table>

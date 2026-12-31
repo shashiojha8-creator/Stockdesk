@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -135,6 +136,57 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _norm_item_name(val: Any) -> str:
+    return re.sub(r"\s+", " ", str(val or "").strip())
+
+
+def _norm_unit(val: Any) -> str:
+    clean = re.sub(r"\s+", " ", str(val or "").strip()).lower()
+    return clean or "pcs"
+
+
+def _normalize_master_list(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    deduped: list[dict[str, Any]] = []
+    index_by_key: dict[str, int] = {}
+    for item in items or []:
+        name = _norm_item_name(item.get("name"))
+        key = name.lower()
+        if not key:
+            continue
+        raw_unit = str(item.get("unit") or "").strip()
+        unit = _norm_unit(raw_unit)
+        min_raw = item.get("min_stock", 10.0)
+        try:
+            min_stock = max(0.0, round(float(min_raw), 3))
+        except (TypeError, ValueError):
+            min_stock = 10.0
+        try:
+            sub_wt = round(float(item.get("sub_wt", 0) or 0), 3)
+        except (TypeError, ValueError):
+            sub_wt = 0.0
+        note = str(item.get("note") or "").strip()
+
+        entry = {
+            "name": name,
+            "unit": unit,
+            "min_stock": min_stock,
+            "sub_wt": sub_wt,
+            "note": note,
+        }
+        if key in index_by_key:
+            existing = deduped[index_by_key[key]]
+            if raw_unit:
+                existing["unit"] = unit
+            existing["min_stock"] = min_stock
+            existing["sub_wt"] = sub_wt
+            if note:
+                existing["note"] = note
+        else:
+            index_by_key[key] = len(deduped)
+            deduped.append(entry)
+    return deduped
+
+
 def ensure_indexes_and_seed() -> None:
     """Create required indexes and seed initial godowns/users idempotently."""
     db = get_db()
@@ -236,23 +288,13 @@ def upsert_godown(name: str, active: bool = True, actor: str = "") -> dict[str, 
 def list_master_items(godown: str) -> list[dict[str, Any]]:
     clean = (godown or DEFAULT_GODOWN).strip()
     doc = get_db().item_master.find_one({"godown": clean}, {"_id": 0})
-    return list(doc.get("items", [])) if doc else []
+    raw_items = list(doc.get("items", [])) if doc else []
+    return _normalize_master_list(raw_items)
 
 
 def save_master_items(godown: str, items: list[dict[str, Any]], actor: str = "") -> list[dict[str, Any]]:
     clean = (godown or DEFAULT_GODOWN).strip()
-    normalized: list[dict[str, Any]] = []
-    for item in items:
-        name = str(item.get("name", "")).strip()
-        if not name:
-            continue
-        normalized.append(
-            {
-                "name": name,
-                "unit": str(item.get("unit", "KG")).strip() or "KG",
-                "sub_wt": round(float(item.get("sub_wt", 0) or 0), 3),
-            }
-        )
+    normalized = _normalize_master_list(items)
     get_db().item_master.update_one(
         {"godown": clean},
         {"$set": {"godown": clean, "items": normalized, "updated_at": _utc_now_iso()}},
@@ -278,7 +320,7 @@ def _parse_misc_qty(row: dict[str, Any]) -> float:
 def _normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for row in rows:
-        name = str(row.get("name", "")).strip()
+        name = _norm_item_name(row.get("name"))
         if not name:
             continue
         opening = round(float(row.get("opening", 0) or 0), 3)
@@ -290,7 +332,7 @@ def _normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out.append(
             {
                 "name": name,
-                "unit": str(row.get("unit", "KG")).strip() or "KG",
+                "unit": _norm_unit(row.get("unit", "pcs")),
                 "opening": opening,
                 "inward": inward,
                 "outward": outward,
@@ -308,7 +350,7 @@ def _normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _normalize_ledger(ledger: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for entry in ledger or []:
-        name = str(entry.get("name", "")).strip()
+        name = _norm_item_name(entry.get("name"))
         if not name:
             continue
         entry_type = str(entry.get("type", "OUT")).strip().upper()
@@ -351,14 +393,14 @@ def get_prev_closing_map(godown: str, date_str: str) -> dict[str, float]:
         return {}
     closing_map: dict[str, float] = {}
     for row in docs[0].get("rows", []):
-        name = str(row.get("name", "")).strip()
-        if name:
+        key = _norm_item_name(row.get("name")).lower()
+        if key:
             base_closing = round(float(row.get("closing", 0) or 0), 3)
             adj = row.get("adjusted_closing")
             if adj is not None:
-                closing_map[name] = round(float(adj), 3)
+                closing_map[key] = round(float(adj), 3)
             else:
-                closing_map[name] = round(base_closing + _parse_misc_qty(row), 3)
+                closing_map[key] = round(base_closing + _parse_misc_qty(row), 3)
     return closing_map
 
 
@@ -373,11 +415,11 @@ def get_daily_stock(godown: str, date_str: str) -> dict[str, Any]:
     rows = []
     for item in master_items:
         name = item["name"]
-        opening = prev_map.get(name, 0.0)
+        opening = prev_map.get(name.lower(), 0.0)
         rows.append(
             {
                 "name": name,
-                "unit": item.get("unit", "KG"),
+                "unit": item.get("unit", "pcs"),
                 "opening": opening,
                 "inward": 0.0,
                 "outward": 0.0,
@@ -385,7 +427,7 @@ def get_daily_stock(godown: str, date_str: str) -> dict[str, Any]:
                 "misc_qty": 0.0,
                 "adjusted_closing": opening,
                 "sub_wt": item.get("sub_wt", 0.0),
-                "note": "",
+                "note": item.get("note", ""),
                 "misc": "",
             }
         )

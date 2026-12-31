@@ -65,6 +65,52 @@ DASHBOARD_SCRIPT = """
       var PREFIX = "sk_daily_v6_";
       var LEDGER_PREFIX = "sk_ledger_v6_";
 
+      function normItemName(val) {
+        return String(val == null ? "" : val).trim().replace(/\\s+/g, " ");
+      }
+      function itemKey(val) {
+        return normItemName(val).toLowerCase();
+      }
+      function normUnit(val) {
+        var u = String(val == null ? "" : val).trim().replace(/\\s+/g, " ");
+        return u ? u.toLowerCase() : "";
+      }
+      function isHeaderRow(c0, c1) {
+        var a = itemKey(c0);
+        var b = normUnit(c1);
+        var nameHeaders = ["name", "item", "item name", "item_name", "material", "product"];
+        var unitHeaders = ["", "unit", "uom", "units"];
+        return nameHeaders.indexOf(a) !== -1 && unitHeaders.indexOf(b) !== -1;
+      }
+      function rowsToMasterPairs(rawRows) {
+        var seen = {};
+        var out = [];
+        (rawRows || []).forEach(function(row, idx) {
+          var c0 = Array.isArray(row) ? row[0] : (row && (row.name || row.item || row.Item || row.Name));
+          var c1 = Array.isArray(row) ? row[1] : (row && (row.unit || row.Unit || row.uom || row.UOM));
+          if (idx === 0 && isHeaderRow(c0, c1)) return;
+
+          var name = normItemName(c0);
+          var key = itemKey(name);
+          if (!key) return;
+
+          var unit = normUnit(c1) || "pcs";
+          if (seen[key] !== undefined) {
+            if (normUnit(c1)) out[seen[key]].unit = unit;
+            return;
+          }
+          seen[key] = out.length;
+          out.push({
+            name: name,
+            unit: unit,
+            min_stock: DEFAULT_MIN_STOCK,
+            sub_wt: 0,
+            note: ""
+          });
+        });
+        return out;
+      }
+
       var godowns = ["Dhanbad"];
       try { var gRaw = JSON.parse(getS(GODOWNS_KEY)); if (Array.isArray(gRaw) && gRaw.length) godowns = gRaw; } catch (e) {}
 
@@ -112,9 +158,9 @@ DASHBOARD_SCRIPT = """
         if (rowObj && rowObj.min_stock != null && rowObj.min_stock !== "" && !isNaN(Number(rowObj.min_stock))) {
           return Math.max(0, Number(rowObj.min_stock));
         }
-        var target = String(name || "").trim().toLowerCase();
+        var target = itemKey(name);
         for (var i = 0; i < masterItems.length; i++) {
-          if (String(masterItems[i].name || "").trim().toLowerCase() === target) {
+          if (itemKey(masterItems[i].name) === target) {
             var ms = Number(masterItems[i].min_stock);
             if (!isNaN(ms) && ms >= 0) return ms;
           }
@@ -154,9 +200,9 @@ DASHBOARD_SCRIPT = """
       }
       function buildFromMaster(prevRows) {
         var map = {};
-        (prevRows || []).forEach(function(r) { map[String(r.name || "").trim().toLowerCase()] = r; });
+        (prevRows || []).forEach(function(r) { map[itemKey(r.name)] = r; });
         return masterItems.map(function(m) {
-          var p = map[String(m.name || "").trim().toLowerCase()];
+          var p = map[itemKey(m.name)];
           var ms = (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK;
           return { name: m.name, unit: m.unit || "pcs", min_stock: ms, opening: p ? calcAdjusted(p) : 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: m.note || "", misc: "" };
         });
@@ -191,7 +237,7 @@ DASHBOARD_SCRIPT = """
       function recomputeDailyFromLedger() {
         var byName = {};
         ledgerEntries.forEach(function(e) {
-          var k = String(e.name || "").trim().toLowerCase();
+          var k = itemKey(e.name);
           if (!k) return;
           if (!byName[k]) byName[k] = { inward: 0, outward: 0, misc_qty: 0, sub_wt: 0, notes: [] };
           var qty = Number(e.qty || 0);
@@ -203,7 +249,7 @@ DASHBOARD_SCRIPT = """
           if (e.note) byName[k].notes.push(e.note);
         });
         dailyRows = dailyRows.map(function(r) {
-          var k = String(r.name || "").trim().toLowerCase();
+          var k = itemKey(r.name);
           var agg = byName[k];
           if (!agg) return Object.assign({}, r, { inward: 0, outward: 0, misc_qty: 0, sub_wt: 0 });
           return Object.assign({}, r, {
@@ -253,12 +299,12 @@ DASHBOARD_SCRIPT = """
       }
 
       function renderAvailableStock() {
-        var q = (searchBox.value || "").toLowerCase();
+        var q = itemKey(searchBox.value || "");
         var list = document.getElementById("availStockList");
         var cnt = document.getElementById("availCount");
         if (!list) return;
         var filtered = dailyRows.filter(function(r) {
-          return !q || String(r.name || "").toLowerCase().indexOf(q) !== -1;
+          return !q || itemKey(r.name).indexOf(q) !== -1;
         });
         if (cnt) cnt.textContent = filtered.length + " items";
         if (!filtered.length) {
@@ -282,13 +328,13 @@ DASHBOARD_SCRIPT = """
         if (!tbody) return;
 
         var running = {};
-        dailyRows.forEach(function(r) { running[String(r.name).toLowerCase()] = Number(r.opening || 0); });
+        dailyRows.forEach(function(r) { running[itemKey(r.name)] = Number(r.opening || 0); });
 
         var inTotal = 0, outTotal = 0, miscTotal = 0, shown = 0;
         var rowsHtml = [];
 
         ledgerEntries.forEach(function(e, idx) {
-          var k = String(e.name || "").toLowerCase();
+          var k = itemKey(e.name);
           var qty = Number(e.qty || 0);
           var cur = (running[k] != null ? running[k] : 0);
           if (e.type === "IN") { cur += qty; inTotal += qty; }
@@ -327,7 +373,7 @@ DASHBOARD_SCRIPT = """
       }
 
       function renderDaily() {
-        var q = (searchBox.value || "").toLowerCase();
+        var q = itemKey(searchBox.value || "");
         var tbody = document.getElementById("dailyBody");
         if (!dailyRows.length) {
           tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:#6b7280;">Item Master khali hai. Admin/Manager "Item Master" tab mein items add kare.</td></tr>';
@@ -339,7 +385,7 @@ DASHBOARD_SCRIPT = """
         }
         var html = "";
         dailyRows.forEach(function(r, i) {
-          if (q && String(r.name).toLowerCase().indexOf(q) === -1) return;
+          if (q && itemKey(r.name).indexOf(q) === -1) return;
           var mVal = parseMiscNum(r);
           var adj = calcAdjusted(r);
           var minS = getMinStock(r.name, r);
@@ -387,10 +433,95 @@ DASHBOARD_SCRIPT = """
         tbody.innerHTML = html;
       }
 
+      function mergeMasterList(incoming, updateNoteIfPresent) {
+        var map = {};
+        var deduped = [];
+
+        masterItems.forEach(function(m) {
+          var name = normItemName(m.name);
+          var key = itemKey(name);
+          if (!key) return;
+          if (map[key] === undefined) {
+            map[key] = deduped.length;
+            deduped.push(Object.assign({}, m, { name: name, unit: normUnit(m.unit) || "pcs" }));
+          }
+        });
+
+        var added = 0, updated = 0;
+        (incoming || []).forEach(function(item) {
+          var name = normItemName(item.name);
+          var key = itemKey(name);
+          if (!key) return;
+          var nextUnit = normUnit(item.unit);
+          if (map[key] !== undefined) {
+            var ex = deduped[map[key]];
+            var changed = false;
+            if (nextUnit && ex.unit !== nextUnit) {
+              ex.unit = nextUnit;
+              changed = true;
+            }
+            if (item.min_stock != null && !isNaN(Number(item.min_stock)) && Number(ex.min_stock) !== Number(item.min_stock)) {
+              ex.min_stock = Math.max(0, Number(item.min_stock));
+              changed = true;
+            }
+            if (updateNoteIfPresent && item.note && ex.note !== item.note) {
+              ex.note = item.note;
+              changed = true;
+            }
+            if (changed) updated++;
+          } else {
+            map[key] = deduped.length;
+            deduped.push({
+              name: name,
+              unit: nextUnit || "pcs",
+              min_stock: (item.min_stock != null && !isNaN(Number(item.min_stock))) ? Math.max(0, Number(item.min_stock)) : DEFAULT_MIN_STOCK,
+              sub_wt: Number(item.sub_wt || 0),
+              note: item.note || ""
+            });
+            added++;
+          }
+        });
+
+        masterItems = deduped;
+        setS(MASTER_KEY, JSON.stringify(masterItems));
+
+        var dailyMap = {};
+        var cleanDaily = [];
+        dailyRows.forEach(function(r) {
+          var k = itemKey(r.name);
+          if (!k) return;
+          if (dailyMap[k] === undefined) {
+            dailyMap[k] = cleanDaily.length;
+            cleanDaily.push(Object.assign({}, r, { name: normItemName(r.name) }));
+          }
+        });
+
+        masterItems.forEach(function(m) {
+          var k = itemKey(m.name);
+          if (dailyMap[k] !== undefined) {
+            cleanDaily[dailyMap[k]].unit = m.unit || cleanDaily[dailyMap[k]].unit || "pcs";
+            cleanDaily[dailyMap[k]].min_stock = m.min_stock != null ? m.min_stock : DEFAULT_MIN_STOCK;
+          } else {
+            cleanDaily.push({
+              name: m.name,
+              unit: m.unit || "pcs",
+              min_stock: m.min_stock != null ? m.min_stock : DEFAULT_MIN_STOCK,
+              opening: 0, inward: 0, outward: 0, sub_wt: Number(m.sub_wt || 0), misc_qty: 0, note: m.note || "", misc: ""
+            });
+          }
+        });
+
+        dailyRows = cleanDaily;
+        setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
+        renderMaster();
+        renderDaily();
+        return { added: added, updated: updated };
+      }
+
       function aggregateRowsList(godownName, rowsList) {
         var map = {};
         (rowsList || []).forEach(function(r) {
-          var k = String(r.name || "").trim().toLowerCase();
+          var k = itemKey(r.name);
           if (!k) return;
           var closing = calcClosing(r);
           var miscVal = parseMiscNum(r);
@@ -607,9 +738,11 @@ DASHBOARD_SCRIPT = """
             godown: targetGodown,
             items: masterItems.map(function(m) {
               return {
-                name: m.name,
-                unit: m.unit || "pcs",
-                sub_wt: Number(m.sub_wt || 0)
+                name: normItemName(m.name),
+                unit: normUnit(m.unit) || "pcs",
+                min_stock: (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Math.max(0, Number(m.min_stock)) : DEFAULT_MIN_STOCK,
+                sub_wt: Number(m.sub_wt || 0),
+                note: String(m.note || "").trim()
               };
             })
           })
@@ -675,21 +808,58 @@ DASHBOARD_SCRIPT = """
       function refreshMasterFromServer(targetGodown) {
         var q = "/api/master?godown=" + encodeURIComponent(targetGodown);
         return fetch(q, { credentials: "same-origin", headers: authHeaders() })
-          .then(function(res) { return res.ok ? res.json() : null; })
+          .then(function(res) {
+            if (!res.ok) {
+              setStatus("Master fetch failed (" + res.status + ")", true);
+              return null;
+            }
+            return res.json();
+          })
           .then(function(payload) {
             if (!payload || !Array.isArray(payload.items)) return;
+            if (!payload.items.length) {
+              if (!masterItems.length && dailyRows.length) {
+                var seeded = [];
+                var seenSeed = {};
+                dailyRows.forEach(function(r) {
+                  var name = normItemName(r.name);
+                  var k = itemKey(name);
+                  if (!k || seenSeed[k]) return;
+                  seenSeed[k] = true;
+                  seeded.push({
+                    name: name,
+                    unit: normUnit(r.unit) || "pcs",
+                    min_stock: (r.min_stock != null && !isNaN(Number(r.min_stock))) ? Number(r.min_stock) : DEFAULT_MIN_STOCK,
+                    sub_wt: Number(r.sub_wt || 0),
+                    note: String(r.note || "").trim()
+                  });
+                });
+                if (seeded.length) {
+                  masterItems = seeded;
+                  setS(MASTER_KEY, JSON.stringify(masterItems));
+                }
+              }
+              renderMaster();
+              renderKPIs();
+              return;
+            }
             var prevMap = {};
-            masterItems.forEach(function(m) { prevMap[String(m.name || "").trim().toLowerCase()] = m; });
-            masterItems = payload.items.map(function(item) {
-              var k = String(item.name || "").trim().toLowerCase();
+            masterItems.forEach(function(m) { prevMap[itemKey(m.name)] = m; });
+            var seen = {};
+            masterItems = [];
+            payload.items.forEach(function(item) {
+              var name = normItemName(item.name);
+              var k = itemKey(name);
+              if (!k || seen[k]) return;
+              seen[k] = true;
               var prev = prevMap[k] || {};
-              return {
-                name: item.name,
-                unit: item.unit || prev.unit || "pcs",
+              masterItems.push({
+                name: name,
+                unit: normUnit(item.unit) || prev.unit || "pcs",
                 min_stock: (item.min_stock != null && !isNaN(Number(item.min_stock))) ? Number(item.min_stock) : (prev.min_stock != null ? prev.min_stock : DEFAULT_MIN_STOCK),
                 sub_wt: item.sub_wt != null ? Number(item.sub_wt) : (prev.sub_wt || 0),
                 note: item.note || prev.note || ""
-              };
+              });
             });
             setS(MASTER_KEY, JSON.stringify(masterItems));
             renderMaster();
@@ -783,7 +953,7 @@ DASHBOARD_SCRIPT = """
             setStatus("423: Day locked hai (" + dateInput.value + ")", true);
             return;
           }
-          var name = (document.getElementById("entryItem").value || "").trim();
+          var name = normItemName(document.getElementById("entryItem").value || "");
           var type = document.getElementById("entryType").value || "OUT";
           var qty = parseFloat(document.getElementById("entryQty").value || "0");
           var wt = parseFloat(document.getElementById("entryWt").value || "0");
@@ -833,29 +1003,74 @@ DASHBOARD_SCRIPT = """
         btnAddMaster.addEventListener("click", function() {
           if (role === "operator") { setStatus("403: Operator Item Master add nahi kar sakta", true); return; }
           var nameEl = document.getElementById("masterName");
-          var name = nameEl.value.trim();
+          var name = normItemName(nameEl.value);
           if (!name) { setStatus("Item naam daalo", true); return; }
           var unitVal = document.getElementById("masterUnit").value;
-          var unit = unitVal === "__custom__" ? (document.getElementById("masterUnitCustom").value || "").trim() : unitVal;
+          var unit = normUnit(unitVal === "__custom__" ? document.getElementById("masterUnitCustom").value : unitVal);
           if (!unit) { setStatus("Custom unit daalo", true); return; }
           var minRaw = document.getElementById("masterMinStock").value;
           var minStock = (minRaw !== "" && !isNaN(Number(minRaw))) ? Math.max(0, Number(minRaw)) : DEFAULT_MIN_STOCK;
-          var note = document.getElementById("masterNote").value.trim();
+          var note = (document.getElementById("masterNote").value || "").trim();
 
-          masterItems.push({ name: name, unit: unit, min_stock: minStock, sub_wt: 0, note: note });
-          setS(MASTER_KEY, JSON.stringify(masterItems));
+          var stats = mergeMasterList([{ name: name, unit: unit, min_stock: minStock, sub_wt: 0, note: note }], true);
           nameEl.value = "";
           document.getElementById("masterNote").value = "";
           document.getElementById("masterMinStock").value = "";
           if (masterUnitCustom) { masterUnitCustom.value = ""; masterUnitCustom.style.display = "none"; }
           if (masterUnitSel) masterUnitSel.value = "pcs";
 
-          renderMaster();
-          var exists = dailyRows.some(function(r) { return String(r.name).toLowerCase() === name.toLowerCase(); });
-          if (!exists) dailyRows.push({ name: name, unit: unit, min_stock: minStock, opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: note, misc: "" });
-          renderDaily();
           syncMasterToServer(activeGodown);
-          setStatus("Added to Master: " + name + " (" + unit + ", Min: " + minStock + ")", false);
+          if (stats.added > 0) {
+            setStatus("Added to Master: " + name + " (" + unit + ", Min: " + minStock + ")", false);
+          } else {
+            setStatus("Duplicate skipped / updated existing: " + name + " (" + unit + ")", false);
+          }
+        });
+      }
+
+      var btnImportMasterExcel = document.getElementById("btnImportMasterExcel");
+      var masterExcelFile = document.getElementById("masterExcelFile");
+      if (btnImportMasterExcel && masterExcelFile) {
+        btnImportMasterExcel.addEventListener("click", function() {
+          if (role === "operator") { setStatus("403: Operator Master import nahi kar sakta", true); return; }
+          var file = masterExcelFile.files && masterExcelFile.files[0];
+          if (!file) { setStatus("Pehle Excel (.xlsx/.xls/.csv) file select karo", true); return; }
+
+          var reader = new FileReader();
+          reader.onload = function(ev) {
+            var data = ev && ev.target ? ev.target.result : null;
+            var parsed = [];
+            try {
+              if (window.XLSX) {
+                var wb = window.XLSX.read(data, { type: "array" });
+                var firstSheet = wb.SheetNames && wb.SheetNames[0];
+                if (firstSheet) {
+                  var sheetRows = window.XLSX.utils.sheet_to_json(wb.Sheets[firstSheet], { header: 1, defval: "" });
+                  parsed = rowsToMasterPairs(sheetRows);
+                }
+              } else {
+                var text = new TextDecoder("utf-8").decode(new Uint8Array(data));
+                var csvRows = text.replace(/\\r\\n/g, "\\n").split("\\n").map(function(l) { return l.split(","); });
+                parsed = rowsToMasterPairs(csvRows);
+              }
+            } catch (err) {
+              setStatus("Excel parse error: " + (err && err.message ? err.message : "invalid file"), true);
+              return;
+            }
+
+            if (!parsed.length) {
+              setStatus("Excel mein valid Item + Unit rows nahi mile", true);
+              return;
+            }
+
+            var stats = mergeMasterList(parsed, false);
+            syncMasterToServer(activeGodown).then(function(res) {
+              var cloudTag = (res && res.ok) ? " + Cloud synced" : " (local saved, cloud sync check karo)";
+              setStatus("Excel imported: +" + stats.added + " new, " + stats.updated + " updated" + cloudTag, false);
+            });
+            masterExcelFile.value = "";
+          };
+          reader.readAsArrayBuffer(file);
         });
       }
 
@@ -865,8 +1080,8 @@ DASHBOARD_SCRIPT = """
           if (role === "operator") return;
           var i = Number(e.target.getAttribute("data-i"));
           if (isNaN(i) || !masterItems[i]) return;
-          if (e.target.className.indexOf("m-name") !== -1) masterItems[i].name = e.target.value.trim();
-          if (e.target.className.indexOf("m-unit") !== -1) masterItems[i].unit = e.target.value.trim() || "pcs";
+          if (e.target.className.indexOf("m-name") !== -1) masterItems[i].name = normItemName(e.target.value);
+          if (e.target.className.indexOf("m-unit") !== -1) masterItems[i].unit = normUnit(e.target.value) || "pcs";
           if (e.target.className.indexOf("m-min") !== -1) {
             var mv = Number(e.target.value);
             masterItems[i].min_stock = (!isNaN(mv) && mv >= 0) ? mv : DEFAULT_MIN_STOCK;
@@ -915,10 +1130,10 @@ DASHBOARD_SCRIPT = """
       document.getElementById("btnSyncMaster").addEventListener("click", function() {
         refreshMasterFromServer(activeGodown).then(function() {
           var map = {};
-          dailyRows.forEach(function(r) { map[String(r.name).toLowerCase()] = r; });
+          dailyRows.forEach(function(r) { map[itemKey(r.name)] = r; });
           dailyRows = masterItems.map(function(m) {
             var ms = (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK;
-            var ex = map[String(m.name).toLowerCase()];
+            var ex = map[itemKey(m.name)];
             if (ex) return Object.assign({}, ex, { min_stock: ms });
             return { name: m.name, unit: m.unit || "pcs", min_stock: ms, opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: m.note || "", misc: "" };
           });
@@ -933,9 +1148,9 @@ DASHBOARD_SCRIPT = """
         var prev = prevDay(activeGodown, dateInput.value);
         if (!prev || !prev.rows.length) { setStatus("Pichle saved din ka data nahi mila", true); return; }
         var map = {};
-        prev.rows.forEach(function(r) { map[String(r.name).toLowerCase()] = r; });
+        prev.rows.forEach(function(r) { map[itemKey(r.name)] = r; });
         dailyRows = dailyRows.map(function(r) {
-          var p = map[String(r.name).toLowerCase()];
+          var p = map[itemKey(r.name)];
           return p ? Object.assign({}, r, { opening: calcAdjusted(p) }) : r;
         });
         recomputeDailyFromLedger();
