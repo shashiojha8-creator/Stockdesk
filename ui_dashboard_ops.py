@@ -60,7 +60,6 @@ DASHBOARD_SCRIPT = """
       };
 
       var DEFAULT_MIN_STOCK = 10;
-      var UNITS = ["pcs","kg","bag","roll","box","ltr","pair","mtr","set","sheet"];
       var GODOWNS_KEY = "sk_godowns_v6";
       var MASTER_KEY = "sk_master_v6";
       var PREFIX = "sk_daily_v6_";
@@ -83,16 +82,31 @@ DASHBOARD_SCRIPT = """
       var dateInput = document.getElementById("stockDate");
       var monthPicker = document.getElementById("monthPicker");
       var yearPicker = document.getElementById("yearPicker");
+      var periodFromInput = document.getElementById("periodFrom");
+      var periodToInput = document.getElementById("periodTo");
       var searchBox = document.getElementById("searchBox");
 
-      godownSelect.innerHTML = godowns.map(function(g) { return '<option value="' + g + '">' + g + '</option>'; }).join("");
-      godownSelect.value = activeGodown;
-      if (role === "operator") godownSelect.disabled = true;
+      function renderGodownOptions() {
+        if (!godownSelect) return;
+        godownSelect.innerHTML = godowns.map(function(g) { return '<option value="' + escHtml(g) + '">' + escHtml(g) + '</option>'; }).join("");
+        if (godowns.indexOf(activeGodown) === -1 && godowns.length) activeGodown = godowns[0];
+        godownSelect.value = activeGodown;
+        setS("stock_godown", activeGodown);
+        if (role === "operator") godownSelect.disabled = true;
+      }
+
+      renderGodownOptions();
 
       var today = new Date().toISOString().slice(0, 10);
       dateInput.value = today;
-      monthPicker.value = today.slice(0, 7);
-      yearPicker.value = today.slice(0, 4);
+      if (monthPicker) monthPicker.value = today.slice(0, 7);
+      if (yearPicker) yearPicker.value = today.slice(0, 4);
+      if (periodFromInput && !periodFromInput.value) periodFromInput.value = today.slice(0, 8) + "01";
+      if (periodToInput && !periodToInput.value) periodToInput.value = today;
+
+      function isReportMode(mode) {
+        return mode === "monthly" || mode === "yearly" || mode === "period";
+      }
 
       function getMinStock(name, rowObj) {
         if (rowObj && rowObj.min_stock != null && rowObj.min_stock !== "" && !isNaN(Number(rowObj.min_stock))) {
@@ -203,11 +217,10 @@ DASHBOARD_SCRIPT = """
       }
 
       function renderKPIs() {
-        var inSum = 0, outSum = 0, wtSum = 0, miscSum = 0, neg = 0, low = 0;
+        var inSum = 0, outSum = 0, miscSum = 0, neg = 0, low = 0;
         dailyRows.forEach(function(r) {
           inSum += Number(r.inward || 0);
           outSum += Number(r.outward || 0);
-          wtSum += Number(r.sub_wt || 0);
           miscSum += parseMiscNum(r);
           var adj = calcAdjusted(r);
           if (adj <= 0) neg++;
@@ -215,9 +228,10 @@ DASHBOARD_SCRIPT = """
         });
         var lockTag = isDayLocked(activeGodown, dateInput.value) ? "LOCKED" : "OPEN";
         var miscSign = miscSum > 0 ? "+" : "";
+        var masterCount = masterItems.length || dailyRows.length;
         document.getElementById("kpiRow").innerHTML =
-          '<div class="kpi"><small>Godown</small><strong>' + activeGodown + '</strong></div>' +
-          '<div class="kpi"><small>Master Items</small><strong>' + masterItems.length + '</strong></div>' +
+          '<div class="kpi"><small>Godown</small><strong>' + escHtml(activeGodown) + '</strong></div>' +
+          '<div class="kpi"><small>Master Items</small><strong>' + masterCount + '</strong></div>' +
           '<div class="kpi"><small>Inward</small><strong>' + inSum.toFixed(2) + '</strong></div>' +
           '<div class="kpi"><small>Outward</small><strong>' + outSum.toFixed(2) + '</strong></div>' +
           '<div class="kpi"><small>Misc (+/-)</small><strong>' + miscSign + miscSum.toFixed(2) + '</strong></div>' +
@@ -234,7 +248,7 @@ DASHBOARD_SCRIPT = """
           sel.innerHTML = '<option value="">-- Item Master mein item add karo --</option>';
           return;
         }
-        sel.innerHTML = names.map(function(n) { return '<option value="' + n + '">' + n + '</option>'; }).join("");
+        sel.innerHTML = names.map(function(n) { return '<option value="' + escHtml(n) + '">' + escHtml(n) + '</option>'; }).join("");
         if (prevVal && names.indexOf(prevVal) !== -1) sel.value = prevVal;
       }
 
@@ -255,8 +269,8 @@ DASHBOARD_SCRIPT = """
           var avail = calcAdjusted(r);
           var minS = getMinStock(r.name, r);
           var cls = stockStatusClass(avail, r.name, r);
-          return '<div class="avail-item ' + cls + '" data-name="' + r.name + '" title="Min Stock: ' + minS + '">' +
-            '<div><span class="st-dot ' + cls + '"></span><strong>' + r.name + '</strong><br><small style="color:var(--muted);">' + (r.unit || "pcs") + ' | Min: ' + minS + '</small></div>' +
+          return '<div class="avail-item ' + cls + '" data-name="' + escHtml(r.name) + '" title="Min Stock: ' + minS + '">' +
+            '<div><span class="st-dot ' + cls + '"></span><strong>' + escHtml(r.name) + '</strong><br><small style="color:var(--muted);">' + escHtml(r.unit || "pcs") + ' | Min: ' + minS + '</small></div>' +
             '<strong class="st-qty ' + cls + '">' + avail.toFixed(2) + '</strong>' +
           '</div>';
         }).join("");
@@ -289,13 +303,13 @@ DASHBOARD_SCRIPT = """
           var cls = stockStatusClass(running[k], e.name);
           rowsHtml.push(
             '<tr>' +
-              '<td>' + (e.time || "-") + '</td>' +
-              '<td>' + e.name + '</td>' +
+              '<td>' + escHtml(e.time || "-") + '</td>' +
+              '<td>' + escHtml(e.name) + '</td>' +
               '<td>' + badge + '</td>' +
               '<td class="num">' + qty.toFixed(2) + '</td>' +
               '<td class="num">' + Number(e.sub_wt || 0).toFixed(3) + '</td>' +
               '<td class="num closing ' + cls + '">' + running[k].toFixed(2) + '</td>' +
-              '<td>' + (e.note || "") + '</td>' +
+              '<td>' + escHtml(e.note || "") + '</td>' +
               '<td><button type="button" class="danger l-del" data-i="' + idx + '">X</button></td>' +
             '</tr>'
           );
@@ -306,7 +320,7 @@ DASHBOARD_SCRIPT = """
         }
 
         if (!shown) {
-          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#6b7280;">Is filter (' + ledgerFilter + ') mein aaj ki koi entry nahi hai.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#6b7280;">Is filter (' + escHtml(ledgerFilter) + ') mein aaj ki koi entry nahi hai.</td></tr>';
           return;
         }
         tbody.innerHTML = rowsHtml.join("");
@@ -316,7 +330,7 @@ DASHBOARD_SCRIPT = """
         var q = (searchBox.value || "").toLowerCase();
         var tbody = document.getElementById("dailyBody");
         if (!dailyRows.length) {
-          tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:#6b7280;">Item Master khali hai. Admin "Item Master" tab mein items add kare.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:#6b7280;">Item Master khali hai. Admin/Manager "Item Master" tab mein items add kare.</td></tr>';
           renderKPIs();
           renderEntrySelect();
           renderAvailableStock();
@@ -332,16 +346,16 @@ DASHBOARD_SCRIPT = """
           var cls = stockStatusClass(adj, r.name, r);
           html += '<tr>' +
             '<td>' + (i + 1) + '</td>' +
-            '<td>' + r.name + '</td>' +
-            '<td>' + (r.unit || "pcs") + '</td>' +
+            '<td>' + escHtml(r.name) + '</td>' +
+            '<td>' + escHtml(r.unit || "pcs") + '</td>' +
             '<td><input class="num d-open" data-i="' + i + '" type="number" step="0.01" value="' + r.opening + '" /></td>' +
             '<td><input class="num d-in" data-i="' + i + '" type="number" step="0.01" value="' + r.inward + '" /></td>' +
             '<td><input class="num d-out" data-i="' + i + '" type="number" step="0.01" value="' + r.outward + '" /></td>' +
             '<td><input class="num d-misc" data-i="' + i + '" type="number" step="0.01" value="' + mVal + '" /></td>' +
             '<td><input class="num d-wt" data-i="' + i + '" type="number" step="0.001" value="' + (r.sub_wt || 0) + '" /></td>' +
-            '<td><input class="d-note" data-i="' + i + '" value="' + (r.note || "") + '" /></td>' +
+            '<td><input class="d-note" data-i="' + i + '" value="' + escHtml(r.note || "") + '" /></td>' +
             '<td class="num closing ' + cls + '" title="Base: ' + calcClosing(r) + ' | Misc: ' + mVal + ' | Min: ' + minS + '">' + adj + '</td>' +
-            '<td><button type="button" class="danger d-del admin-only" data-i="' + i + '">X</button></td>' +
+            '<td><button type="button" class="danger d-del mgr-admin-only" data-i="' + i + '">X</button></td>' +
           '</tr>';
         });
         tbody.innerHTML = html || '<tr><td colspan="11" style="text-align:center;color:#6b7280;">Search se match nahi hua.</td></tr>';
@@ -353,6 +367,7 @@ DASHBOARD_SCRIPT = """
 
       function renderMaster() {
         var tbody = document.getElementById("masterBody");
+        if (!tbody) return;
         if (!masterItems.length) {
           tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#6b7280;">Abhi koi item nahi hai. Upar se items add karte jao.</td></tr>';
           return;
@@ -362,74 +377,138 @@ DASHBOARD_SCRIPT = """
           var ms = (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK;
           html += '<tr>' +
             '<td>' + (i + 1) + '</td>' +
-            '<td><input class="m-name" data-i="' + i + '" value="' + m.name + '" /></td>' +
-            '<td><input class="m-unit" data-i="' + i + '" value="' + (m.unit || "pcs") + '" /></td>' +
+            '<td><input class="m-name" data-i="' + i + '" value="' + escHtml(m.name) + '" /></td>' +
+            '<td><input class="m-unit" data-i="' + i + '" value="' + escHtml(m.unit || "pcs") + '" /></td>' +
             '<td><input class="num m-min" data-i="' + i + '" type="number" step="0.01" min="0" value="' + ms + '" /></td>' +
-            '<td><input class="m-note" data-i="' + i + '" value="' + (m.note || "") + '" /></td>' +
-            '<td><button type="button" class="danger m-del admin-only" data-i="' + i + '">X</button></td>' +
+            '<td><input class="m-note" data-i="' + i + '" value="' + escHtml(m.note || "") + '" /></td>' +
+            '<td><button type="button" class="danger m-del mgr-admin-only" data-i="' + i + '">X</button></td>' +
           '</tr>';
         });
         tbody.innerHTML = html;
       }
 
-      function aggregate(filterFn) {
-        var dates = listDates(activeGodown).filter(filterFn);
+      function aggregateRowsList(godownName, rowsList) {
         var map = {};
-        dates.forEach(function(d) {
-          var dayR = [];
-          try { dayR = JSON.parse(getS(dayKey(activeGodown, d))) || []; } catch (e) {}
-          dayR.forEach(function(r) {
-            var k = String(r.name || "").trim().toLowerCase();
-            if (!k) return;
-            var closing = calcClosing(r);
-            var miscVal = parseMiscNum(r);
-            var adj = calcAdjusted(r);
-            if (!map[k]) {
-              map[k] = {
-                godown: activeGodown,
-                name: r.name,
-                unit: r.unit || "pcs",
-                opening: Number(r.opening || 0),
-                inward: 0,
-                outward: 0,
-                sub_wt: 0,
-                misc_sum: 0,
-                closing: closing,
-                adjusted: adj,
-                days: 0
-              };
-            }
-            map[k].inward += Number(r.inward || 0);
-            map[k].outward += Number(r.outward || 0);
-            map[k].sub_wt += Number(r.sub_wt || 0);
-            map[k].misc_sum = Number((map[k].misc_sum + miscVal).toFixed(3));
-            map[k].closing = closing;
-            map[k].adjusted = adj;
-            map[k].days += 1;
-          });
+        (rowsList || []).forEach(function(r) {
+          var k = String(r.name || "").trim().toLowerCase();
+          if (!k) return;
+          var closing = calcClosing(r);
+          var miscVal = parseMiscNum(r);
+          var adj = calcAdjusted(r);
+          if (!map[k]) {
+            map[k] = {
+              godown: godownName,
+              name: r.name,
+              unit: r.unit || "pcs",
+              opening: Number(r.opening || 0),
+              inward: 0,
+              outward: 0,
+              sub_wt: 0,
+              misc_sum: 0,
+              closing: closing,
+              adjusted: adj,
+              days: 0
+            };
+          }
+          map[k].inward += Number(r.inward || 0);
+          map[k].outward += Number(r.outward || 0);
+          map[k].sub_wt += Number(r.sub_wt || 0);
+          map[k].misc_sum = Number((map[k].misc_sum + miscVal).toFixed(3));
+          map[k].closing = closing;
+          map[k].adjusted = adj;
+          map[k].days += 1;
         });
         return Object.keys(map).map(function(k) { return map[k]; });
       }
 
-      function renderReport(mode) {
-        var isM = mode === "monthly";
-        var target = isM ? monthPicker.value : String(yearPicker.value);
-        var data = aggregate(function(d) { return isM ? d.indexOf(target) === 0 : d.indexOf(target + "-") === 0; });
-        var tbody = document.getElementById(isM ? "monthlyBody" : "yearlyBody");
-        if (!data.length) {
-          tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:#6b7280;">No saved data for ' + target + '</td></tr>';
+      function aggregate(filterFn) {
+        var dates = listDates(activeGodown).filter(filterFn);
+        var allRows = [];
+        dates.forEach(function(d) {
+          var dayR = [];
+          try { dayR = JSON.parse(getS(dayKey(activeGodown, d))) || []; } catch (e) {}
+          dayR.forEach(function(r) { allRows.push(r); });
+        });
+        return aggregateRowsList(activeGodown, allRows);
+      }
+
+      function validatePeriodRange() {
+        var fromV = periodFromInput ? String(periodFromInput.value || "").trim() : "";
+        var toV = periodToInput ? String(periodToInput.value || "").trim() : "";
+        if (!fromV || !toV) {
+          return { ok: false, from: fromV, to: toV, error: "Period report ke liye From aur To dono dates chahiye." };
+        }
+        if (fromV > toV) {
+          return { ok: false, from: fromV, to: toV, error: "From date To date se baad nahi ho sakti." };
+        }
+        return { ok: true, from: fromV, to: toV, error: "" };
+      }
+
+      function renderReportRows(tbodyId, data, emptyMsg) {
+        var tbody = document.getElementById(tbodyId);
+        if (!tbody) return;
+        if (!data || !data.length) {
+          tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:#6b7280;">' + escHtml(emptyMsg) + '</td></tr>';
           return;
         }
         tbody.innerHTML = data.map(function(r) {
           var miscSign = r.misc_sum > 0 ? "+" : "";
-          return '<tr><td>' + r.godown + '</td><td>' + r.name + '</td><td>' + r.unit + '</td>' +
-            '<td class="num">' + r.opening.toFixed(2) + '</td><td class="num">' + r.inward.toFixed(2) + '</td>' +
-            '<td class="num">' + r.outward.toFixed(2) + '</td><td class="num">' + r.sub_wt.toFixed(3) + '</td>' +
-            '<td class="num">' + miscSign + r.misc_sum.toFixed(2) + '</td>' +
-            '<td class="num closing ' + (r.closing < 0 ? "neg" : "") + '">' + r.closing.toFixed(2) + '</td>' +
-            '<td class="num closing ' + (r.adjusted < 0 ? "neg" : "") + '">' + r.adjusted.toFixed(2) + '</td>' +
-            '<td class="num">' + r.days + '</td></tr>';
+          return '<tr><td>' + escHtml(r.godown) + '</td><td>' + escHtml(r.name) + '</td><td>' + escHtml(r.unit) + '</td>' +
+            '<td class="num">' + Number(r.opening || 0).toFixed(2) + '</td><td class="num">' + Number(r.inward || 0).toFixed(2) + '</td>' +
+            '<td class="num">' + Number(r.outward || 0).toFixed(2) + '</td><td class="num">' + Number(r.sub_wt || 0).toFixed(3) + '</td>' +
+            '<td class="num">' + miscSign + Number(r.misc_sum || 0).toFixed(2) + '</td>' +
+            '<td class="num closing ' + (Number(r.closing || 0) < 0 ? "neg" : "") + '">' + Number(r.closing || 0).toFixed(2) + '</td>' +
+            '<td class="num closing ' + (Number(r.adjusted || 0) < 0 ? "neg" : "") + '">' + Number(r.adjusted || 0).toFixed(2) + '</td>' +
+            '<td class="num">' + Number(r.days || 0) + '</td></tr>';
         }).join("");
+      }
+
+      function renderReport(mode) {
+        if (mode === "period") {
+          renderPeriodReport();
+          return;
+        }
+        var isM = mode === "monthly";
+        var target = isM ? (monthPicker ? monthPicker.value : "") : String(yearPicker ? yearPicker.value : "");
+        var data = aggregate(function(d) { return isM ? d.indexOf(target) === 0 : d.indexOf(target + "-") === 0; });
+        renderReportRows(isM ? "monthlyBody" : "yearlyBody", data, "No saved data for " + target);
+      }
+
+      function renderPeriodReport() {
+        var v = validatePeriodRange();
+        if (!v.ok) {
+          setStatus("400: " + v.error, true);
+          renderReportRows("periodBody", [], v.error);
+          return;
+        }
+        var localData = aggregate(function(d) { return d >= v.from && d <= v.to; });
+        renderReportRows("periodBody", localData, "No saved data for " + v.from + " to " + v.to);
+
+        var url = "/api/reports?mode=period&from=" + encodeURIComponent(v.from) + "&to=" + encodeURIComponent(v.to) + "&godown=" + encodeURIComponent(activeGodown);
+        fetch(url, { credentials: "same-origin", headers: authHeaders() })
+          .then(function(res) {
+            return res.text().then(function(txt) {
+              var payload = {};
+              try { payload = txt ? JSON.parse(txt) : {}; } catch (e) {}
+              if (res.status === 403) { setStatus("403: Reports sirf Admin / Manager ke liye hain", true); return null; }
+              if (res.status === 400) { setStatus("400: " + (payload.detail || "Invalid date range"), true); return null; }
+              if (!res.ok) return null;
+              return payload;
+            });
+          })
+          .then(function(payload) {
+            if (!payload || !Array.isArray(payload.records)) return;
+            var flatRows = [];
+            payload.records.forEach(function(doc) {
+              var dStr = String(doc.date || "");
+              var rows = Array.isArray(doc.rows) ? doc.rows : [];
+              if (dStr) setS(dayKey(activeGodown, dStr), JSON.stringify(rows));
+              rows.forEach(function(r) { flatRows.push(r); });
+            });
+            var cloudAgg = aggregateRowsList(activeGodown, flatRows);
+            renderReportRows("periodBody", cloudAgg, "No saved data for " + v.from + " to " + v.to);
+          })
+          .catch(function() {});
       }
 
       function escHtml(v) {
@@ -499,14 +578,46 @@ DASHBOARD_SCRIPT = """
       }
 
       function getReportExportData(mode) {
-        var isM = mode === "monthly";
-        var target = isM ? monthPicker.value : String(yearPicker.value);
-        var data = aggregate(function(d) { return isM ? d.indexOf(target) === 0 : d.indexOf(target + "-") === 0; });
         var headers = ["Godown","Item","Unit","Opening","Inward","Outward","SubWt_kg","Misc_Sum","Closing","Adjusted","Days"];
+        if (mode === "period") {
+          var v = validatePeriodRange();
+          if (!v.ok) return { ok: false, error: v.error, target: "", headers: headers, rows: [] };
+          var pData = aggregate(function(d) { return d >= v.from && d <= v.to; });
+          var pRows = pData.map(function(r) {
+            return [r.godown, r.name, r.unit, r.opening, r.inward, r.outward, r.sub_wt, r.misc_sum, r.closing, r.adjusted, r.days];
+          });
+          return { ok: true, target: v.from + "_to_" + v.to, label: v.from + " to " + v.to, headers: headers, rows: pRows };
+        }
+        var isM = mode === "monthly";
+        var target = isM ? (monthPicker ? monthPicker.value : "") : String(yearPicker ? yearPicker.value : "");
+        var data = aggregate(function(d) { return isM ? d.indexOf(target) === 0 : d.indexOf(target + "-") === 0; });
         var rows = data.map(function(r) {
           return [r.godown, r.name, r.unit, r.opening, r.inward, r.outward, r.sub_wt, r.misc_sum, r.closing, r.adjusted, r.days];
         });
-        return { target: target, headers: headers, rows: rows };
+        return { ok: true, target: target, label: target, headers: headers, rows: rows };
+      }
+
+      function syncMasterToServer(targetGodown) {
+        if (role === "operator") return Promise.resolve({ ok: false, status: 403 });
+        return fetch("/api/master", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: authHeaders(),
+          body: JSON.stringify({
+            godown: targetGodown,
+            items: masterItems.map(function(m) {
+              return {
+                name: m.name,
+                unit: m.unit || "pcs",
+                sub_wt: Number(m.sub_wt || 0)
+              };
+            })
+          })
+        }).then(function(res) {
+          return { ok: res.ok, status: res.status };
+        }).catch(function() {
+          return { ok: false, status: 0 };
+        });
       }
 
       function syncDailyToServer(targetDate, lockedFlag, forceUnlock, miscReason) {
@@ -540,6 +651,79 @@ DASHBOARD_SCRIPT = """
         });
       }
 
+      function refreshGodownsFromServer() {
+        return fetch("/api/godowns", { credentials: "same-origin", headers: authHeaders() })
+          .then(function(res) { return res.ok ? res.json() : null; })
+          .then(function(payload) {
+            if (!payload || !Array.isArray(payload.godowns) || !payload.godowns.length) return;
+            var names = payload.godowns.map(function(g) {
+              return typeof g === "string" ? g : (g && g.name ? g.name : "");
+            }).filter(Boolean);
+            if (!names.length) return;
+            if (role !== "admin" && lockedGodown) {
+              var matched = names.filter(function(n) { return n.toLowerCase() === lockedGodown.toLowerCase(); });
+              godowns = matched.length ? matched : [lockedGodown];
+            } else {
+              godowns = names;
+            }
+            setS(GODOWNS_KEY, JSON.stringify(godowns));
+            renderGodownOptions();
+          })
+          .catch(function() {});
+      }
+
+      function refreshMasterFromServer(targetGodown) {
+        var q = "/api/master?godown=" + encodeURIComponent(targetGodown);
+        return fetch(q, { credentials: "same-origin", headers: authHeaders() })
+          .then(function(res) { return res.ok ? res.json() : null; })
+          .then(function(payload) {
+            if (!payload || !Array.isArray(payload.items)) return;
+            var prevMap = {};
+            masterItems.forEach(function(m) { prevMap[String(m.name || "").trim().toLowerCase()] = m; });
+            masterItems = payload.items.map(function(item) {
+              var k = String(item.name || "").trim().toLowerCase();
+              var prev = prevMap[k] || {};
+              return {
+                name: item.name,
+                unit: item.unit || prev.unit || "pcs",
+                min_stock: (item.min_stock != null && !isNaN(Number(item.min_stock))) ? Number(item.min_stock) : (prev.min_stock != null ? prev.min_stock : DEFAULT_MIN_STOCK),
+                sub_wt: item.sub_wt != null ? Number(item.sub_wt) : (prev.sub_wt || 0),
+                note: item.note || prev.note || ""
+              };
+            });
+            setS(MASTER_KEY, JSON.stringify(masterItems));
+            renderMaster();
+            renderKPIs();
+          })
+          .catch(function() {});
+      }
+
+      function refreshFromServer(targetGodown, targetDate) {
+        var q = "/api/daily?godown=" + encodeURIComponent(targetGodown) + "&date=" + encodeURIComponent(targetDate);
+        return fetch(q, { credentials: "same-origin", headers: authHeaders() })
+          .then(function(res) { return res.ok ? res.json() : null; })
+          .then(function(doc) {
+            if (!doc || typeof doc !== "object") return;
+            if (Array.isArray(doc.rows) && doc.rows.length) {
+              dailyRows = doc.rows.map(function(r) {
+                return Object.assign({ misc_qty: parseMiscNum(r), misc: r.misc || "" }, r);
+              });
+              setS(dayKey(targetGodown, targetDate), JSON.stringify(dailyRows));
+            } else if (masterItems.length) {
+              dailyRows = buildFromMaster([]);
+            }
+            if (Array.isArray(doc.ledger)) {
+              ledgerEntries = doc.ledger;
+              saveLedger(targetGodown, targetDate, ledgerEntries);
+            }
+            if (typeof doc.locked === "boolean") {
+              setS(lockKey(targetGodown, targetDate), doc.locked ? "1" : "0");
+            }
+            renderDaily();
+          })
+          .catch(function() {});
+      }
+
       // Custom unit toggle in Item Master
       var masterUnitSel = document.getElementById("masterUnit");
       var masterUnitCustom = document.getElementById("masterUnitCustom");
@@ -558,14 +742,16 @@ DASHBOARD_SCRIPT = """
       document.querySelectorAll(".tab").forEach(function(btn) {
         btn.addEventListener("click", function() {
           var mode = btn.getAttribute("data-tab");
-          if ((mode === "monthly" || mode === "yearly") && role === "operator") {
+          if (isReportMode(mode) && role === "operator") {
             setStatus("403: Reports sirf Admin / Manager ke liye hain", true);
             return;
           }
           document.querySelectorAll(".tab").forEach(function(b) { b.className = "secondary tab" + (b === btn ? " active" : ""); });
           document.querySelectorAll(".panel").forEach(function(p) { p.className = "panel" + (p.id === "panel-" + mode ? " active" : ""); });
+          if (mode === "master") refreshMasterFromServer(activeGodown);
           if (mode === "monthly") renderReport("monthly");
           if (mode === "yearly") renderReport("yearly");
+          if (mode === "period") renderReport("period");
           setStatus("Ready (" + activeGodown + " | " + mode + ")", false);
         });
       });
@@ -642,55 +828,65 @@ DASHBOARD_SCRIPT = """
         });
       }
 
-      document.getElementById("btnAddMaster").addEventListener("click", function() {
-        if (role !== "admin") { setStatus("403: Sirf Admin Item Master add kar sakta hai", true); return; }
-        var nameEl = document.getElementById("masterName");
-        var name = nameEl.value.trim();
-        if (!name) { setStatus("Item naam daalo", true); return; }
-        var unitVal = document.getElementById("masterUnit").value;
-        var unit = unitVal === "__custom__" ? (document.getElementById("masterUnitCustom").value || "").trim() : unitVal;
-        if (!unit) { setStatus("Custom unit daalo", true); return; }
-        var minRaw = document.getElementById("masterMinStock").value;
-        var minStock = (minRaw !== "" && !isNaN(Number(minRaw))) ? Math.max(0, Number(minRaw)) : DEFAULT_MIN_STOCK;
-        var note = document.getElementById("masterNote").value.trim();
+      var btnAddMaster = document.getElementById("btnAddMaster");
+      if (btnAddMaster) {
+        btnAddMaster.addEventListener("click", function() {
+          if (role === "operator") { setStatus("403: Operator Item Master add nahi kar sakta", true); return; }
+          var nameEl = document.getElementById("masterName");
+          var name = nameEl.value.trim();
+          if (!name) { setStatus("Item naam daalo", true); return; }
+          var unitVal = document.getElementById("masterUnit").value;
+          var unit = unitVal === "__custom__" ? (document.getElementById("masterUnitCustom").value || "").trim() : unitVal;
+          if (!unit) { setStatus("Custom unit daalo", true); return; }
+          var minRaw = document.getElementById("masterMinStock").value;
+          var minStock = (minRaw !== "" && !isNaN(Number(minRaw))) ? Math.max(0, Number(minRaw)) : DEFAULT_MIN_STOCK;
+          var note = document.getElementById("masterNote").value.trim();
 
-        masterItems.push({ name: name, unit: unit, min_stock: minStock, note: note });
-        setS(MASTER_KEY, JSON.stringify(masterItems));
-        nameEl.value = "";
-        document.getElementById("masterNote").value = "";
-        document.getElementById("masterMinStock").value = "";
-        if (masterUnitCustom) { masterUnitCustom.value = ""; masterUnitCustom.style.display = "none"; }
-        if (masterUnitSel) masterUnitSel.value = "pcs";
+          masterItems.push({ name: name, unit: unit, min_stock: minStock, sub_wt: 0, note: note });
+          setS(MASTER_KEY, JSON.stringify(masterItems));
+          nameEl.value = "";
+          document.getElementById("masterNote").value = "";
+          document.getElementById("masterMinStock").value = "";
+          if (masterUnitCustom) { masterUnitCustom.value = ""; masterUnitCustom.style.display = "none"; }
+          if (masterUnitSel) masterUnitSel.value = "pcs";
 
-        renderMaster();
-        var exists = dailyRows.some(function(r) { return String(r.name).toLowerCase() === name.toLowerCase(); });
-        if (!exists) dailyRows.push({ name: name, unit: unit, min_stock: minStock, opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: note, misc: "" });
-        renderDaily();
-        setStatus("Added to Master: " + name + " (" + unit + ", Min: " + minStock + ")", false);
-      });
+          renderMaster();
+          var exists = dailyRows.some(function(r) { return String(r.name).toLowerCase() === name.toLowerCase(); });
+          if (!exists) dailyRows.push({ name: name, unit: unit, min_stock: minStock, opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: note, misc: "" });
+          renderDaily();
+          syncMasterToServer(activeGodown);
+          setStatus("Added to Master: " + name + " (" + unit + ", Min: " + minStock + ")", false);
+        });
+      }
 
-      document.getElementById("masterBody").addEventListener("change", function(e) {
-        if (role !== "admin") return;
-        var i = Number(e.target.getAttribute("data-i"));
-        if (isNaN(i) || !masterItems[i]) return;
-        if (e.target.className.indexOf("m-name") !== -1) masterItems[i].name = e.target.value.trim();
-        if (e.target.className.indexOf("m-unit") !== -1) masterItems[i].unit = e.target.value.trim() || "pcs";
-        if (e.target.className.indexOf("m-min") !== -1) {
-          var mv = Number(e.target.value);
-          masterItems[i].min_stock = (!isNaN(mv) && mv >= 0) ? mv : DEFAULT_MIN_STOCK;
-        }
-        if (e.target.className.indexOf("m-note") !== -1) masterItems[i].note = e.target.value;
-        setS(MASTER_KEY, JSON.stringify(masterItems));
-        renderDaily();
-      });
+      var masterBodyEl = document.getElementById("masterBody");
+      if (masterBodyEl) {
+        masterBodyEl.addEventListener("change", function(e) {
+          if (role === "operator") return;
+          var i = Number(e.target.getAttribute("data-i"));
+          if (isNaN(i) || !masterItems[i]) return;
+          if (e.target.className.indexOf("m-name") !== -1) masterItems[i].name = e.target.value.trim();
+          if (e.target.className.indexOf("m-unit") !== -1) masterItems[i].unit = e.target.value.trim() || "pcs";
+          if (e.target.className.indexOf("m-min") !== -1) {
+            var mv = Number(e.target.value);
+            masterItems[i].min_stock = (!isNaN(mv) && mv >= 0) ? mv : DEFAULT_MIN_STOCK;
+          }
+          if (e.target.className.indexOf("m-note") !== -1) masterItems[i].note = e.target.value;
+          setS(MASTER_KEY, JSON.stringify(masterItems));
+          renderDaily();
+          syncMasterToServer(activeGodown);
+        });
 
-      document.getElementById("masterBody").addEventListener("click", function(e) {
-        if (role !== "admin" || e.target.className.indexOf("m-del") === -1) return;
-        var i = Number(e.target.getAttribute("data-i"));
-        masterItems.splice(i, 1);
-        setS(MASTER_KEY, JSON.stringify(masterItems));
-        renderMaster();
-      });
+        masterBodyEl.addEventListener("click", function(e) {
+          if (role === "operator" || e.target.className.indexOf("m-del") === -1) return;
+          var i = Number(e.target.getAttribute("data-i"));
+          masterItems.splice(i, 1);
+          setS(MASTER_KEY, JSON.stringify(masterItems));
+          renderMaster();
+          renderKPIs();
+          syncMasterToServer(activeGodown);
+        });
+      }
 
       document.getElementById("dailyBody").addEventListener("change", function(e) {
         var i = Number(e.target.getAttribute("data-i"));
@@ -709,7 +905,7 @@ DASHBOARD_SCRIPT = """
       });
 
       document.getElementById("dailyBody").addEventListener("click", function(e) {
-        if (role !== "admin" || e.target.className.indexOf("d-del") === -1) return;
+        if (role === "operator" || e.target.className.indexOf("d-del") === -1) return;
         var i = Number(e.target.getAttribute("data-i"));
         dailyRows.splice(i, 1);
         setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
@@ -717,17 +913,20 @@ DASHBOARD_SCRIPT = """
       });
 
       document.getElementById("btnSyncMaster").addEventListener("click", function() {
-        var map = {};
-        dailyRows.forEach(function(r) { map[String(r.name).toLowerCase()] = r; });
-        dailyRows = masterItems.map(function(m) {
-          var ms = (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK;
-          var ex = map[String(m.name).toLowerCase()];
-          if (ex) return Object.assign({}, ex, { min_stock: ms });
-          return { name: m.name, unit: m.unit || "pcs", min_stock: ms, opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: m.note || "", misc: "" };
+        refreshMasterFromServer(activeGodown).then(function() {
+          var map = {};
+          dailyRows.forEach(function(r) { map[String(r.name).toLowerCase()] = r; });
+          dailyRows = masterItems.map(function(m) {
+            var ms = (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK;
+            var ex = map[String(m.name).toLowerCase()];
+            if (ex) return Object.assign({}, ex, { min_stock: ms });
+            return { name: m.name, unit: m.unit || "pcs", min_stock: ms, opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: m.note || "", misc: "" };
+          });
+          recomputeDailyFromLedger();
+          setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
+          renderDaily();
+          setStatus("Synced from Item Master (Cloud)", false);
         });
-        recomputeDailyFromLedger();
-        renderDaily();
-        setStatus("Synced from Item Master", false);
       });
 
       document.getElementById("btnCarry").addEventListener("click", function() {
@@ -765,10 +964,13 @@ DASHBOARD_SCRIPT = """
           setStatus("Misc (+/-) non-zero hone par Note / reason zaroori hai", true);
           return;
         }
+        var hasMiscEntry = ledgerEntries.some(function(e) {
+          return String(e.type || "").toUpperCase() === "MISC" && Number(e.qty || 0) !== 0;
+        });
         var miscReason = "";
-        if (role === "operator") {
-          miscReason = (window.prompt("Operator entry ke liye mandatory misc reason daalo:") || "").trim();
-          if (!miscReason) { setStatus("Operator save ke liye misc reason zaroori hai", true); return; }
+        if (role === "operator" && (miscMissingNote || hasMiscEntry)) {
+          miscReason = (window.prompt("MISC adjustment ke liye mandatory reason daalo:") || "").trim();
+          if (!miscReason) { setStatus("MISC save ke liye reason zaroori hai", true); return; }
           dailyRows.forEach(function(r) { r.misc = miscReason; });
         }
         setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
@@ -859,57 +1061,44 @@ DASHBOARD_SCRIPT = """
         });
       }
 
-      document.getElementById("btnExportMonthly").addEventListener("click", function() {
-        if (role === "operator") { setStatus("403: Export sirf Admin / Manager ke liye hai", true); return; }
-        var d = getReportExportData("monthly");
-        var lines = [d.headers.join(",")];
-        d.rows.forEach(function(r) { lines.push('"' + r[0] + '","' + r[1] + '",' + r[2] + ',' + r[3] + ',' + r[4] + ',' + r[5] + ',' + r[6] + ',' + r[7] + ',' + r[8] + ',' + r[9] + ',' + r[10]); });
-        downloadCSV("stock_" + activeGodown + "_monthly_" + d.target + ".csv", lines);
-      });
-
-      var btnExcelMonthly = document.getElementById("btnExcelMonthly");
-      if (btnExcelMonthly) {
-        btnExcelMonthly.addEventListener("click", function() {
-          if (role === "operator") { setStatus("403: Export sirf Admin / Manager ke liye hai", true); return; }
-          var d = getReportExportData("monthly");
-          downloadExcel("stock_" + activeGodown + "_monthly_" + d.target + ".xls", "Monthly Report - " + activeGodown + " (" + d.target + ")", d.headers, d.rows);
-        });
+      function bindReportExports(mode, csvId, xlsId, printId) {
+        var csvBtn = document.getElementById(csvId);
+        if (csvBtn) {
+          csvBtn.addEventListener("click", function() {
+            if (role === "operator") { setStatus("403: Export sirf Admin / Manager ke liye hai", true); return; }
+            var d = getReportExportData(mode);
+            if (!d.ok) { setStatus("400: " + d.error, true); return; }
+            var lines = [d.headers.join(",")];
+            d.rows.forEach(function(r) { lines.push('"' + r[0] + '","' + r[1] + '",' + r[2] + ',' + r[3] + ',' + r[4] + ',' + r[5] + ',' + r[6] + ',' + r[7] + ',' + r[8] + ',' + r[9] + ',' + r[10]); });
+            downloadCSV("stock_" + activeGodown + "_" + mode + "_" + d.target + ".csv", lines);
+          });
+        }
+        var xlsBtn = document.getElementById(xlsId);
+        if (xlsBtn) {
+          xlsBtn.addEventListener("click", function() {
+            if (role === "operator") { setStatus("403: Export sirf Admin / Manager ke liye hai", true); return; }
+            var d = getReportExportData(mode);
+            if (!d.ok) { setStatus("400: " + d.error, true); return; }
+            downloadExcel("stock_" + activeGodown + "_" + mode + "_" + d.target + ".xls", mode.toUpperCase() + " Report - " + activeGodown + " (" + d.label + ")", d.headers, d.rows);
+          });
+        }
+        var printBtn = document.getElementById(printId);
+        if (printBtn) {
+          printBtn.addEventListener("click", function() {
+            if (role === "operator") { setStatus("403: Print sirf Admin / Manager ke liye hai", true); return; }
+            var d = getReportExportData(mode);
+            if (!d.ok) { setStatus("400: " + d.error, true); return; }
+            openPrintPreview(mode.toUpperCase() + " Report - " + activeGodown, "Range: " + d.label, d.headers, d.rows);
+          });
+        }
       }
 
-      var btnPrintMonthly = document.getElementById("btnPrintMonthly");
-      if (btnPrintMonthly) {
-        btnPrintMonthly.addEventListener("click", function() {
-          if (role === "operator") { setStatus("403: Print sirf Admin / Manager ke liye hai", true); return; }
-          var d = getReportExportData("monthly");
-          openPrintPreview("Monthly Report - " + activeGodown, "Month: " + d.target, d.headers, d.rows);
-        });
-      }
+      bindReportExports("monthly", "btnExportMonthly", "btnExcelMonthly", "btnPrintMonthly");
+      bindReportExports("yearly", "btnExportYearly", "btnExcelYearly", "btnPrintYearly");
+      bindReportExports("period", "btnExportPeriod", "btnExcelPeriod", "btnPrintPeriod");
 
-      document.getElementById("btnExportYearly").addEventListener("click", function() {
-        if (role === "operator") { setStatus("403: Export sirf Admin / Manager ke liye hai", true); return; }
-        var d = getReportExportData("yearly");
-        var lines = [d.headers.join(",")];
-        d.rows.forEach(function(r) { lines.push('"' + r[0] + '","' + r[1] + '",' + r[2] + ',' + r[3] + ',' + r[4] + ',' + r[5] + ',' + r[6] + ',' + r[7] + ',' + r[8] + ',' + r[9] + ',' + r[10]); });
-        downloadCSV("stock_" + activeGodown + "_yearly_" + d.target + ".csv", lines);
-      });
-
-      var btnExcelYearly = document.getElementById("btnExcelYearly");
-      if (btnExcelYearly) {
-        btnExcelYearly.addEventListener("click", function() {
-          if (role === "operator") { setStatus("403: Export sirf Admin / Manager ke liye hai", true); return; }
-          var d = getReportExportData("yearly");
-          downloadExcel("stock_" + activeGodown + "_yearly_" + d.target + ".xls", "Yearly Report - " + activeGodown + " (" + d.target + ")", d.headers, d.rows);
-        });
-      }
-
-      var btnPrintYearly = document.getElementById("btnPrintYearly");
-      if (btnPrintYearly) {
-        btnPrintYearly.addEventListener("click", function() {
-          if (role === "operator") { setStatus("403: Print sirf Admin / Manager ke liye hai", true); return; }
-          var d = getReportExportData("yearly");
-          openPrintPreview("Yearly Report - " + activeGodown, "Year: " + d.target, d.headers, d.rows);
-        });
-      }
+      var btnRunPeriod = document.getElementById("btnRunPeriod");
+      if (btnRunPeriod) btnRunPeriod.addEventListener("click", function() { renderReport("period"); });
 
       var btnPrintNow = document.getElementById("btnPrintNow");
       if (btnPrintNow) btnPrintNow.addEventListener("click", function() { window.print(); });
@@ -947,18 +1136,29 @@ DASHBOARD_SCRIPT = """
         dailyRows = loadDay(activeGodown, dateInput.value);
         ledgerEntries = loadLedger(activeGodown, dateInput.value);
         renderDaily();
+        refreshMasterFromServer(activeGodown).then(function() {
+          refreshFromServer(activeGodown, dateInput.value);
+        });
       });
       dateInput.addEventListener("change", function() {
         dailyRows = loadDay(activeGodown, dateInput.value);
         ledgerEntries = loadLedger(activeGodown, dateInput.value);
         renderDaily();
+        refreshFromServer(activeGodown, dateInput.value);
       });
-      monthPicker.addEventListener("change", function() { renderReport("monthly"); });
-      yearPicker.addEventListener("change", function() { renderReport("yearly"); });
+      if (monthPicker) monthPicker.addEventListener("change", function() { renderReport("monthly"); });
+      if (yearPicker) yearPicker.addEventListener("change", function() { renderReport("yearly"); });
+      if (periodFromInput) periodFromInput.addEventListener("change", function() { renderReport("period"); });
+      if (periodToInput) periodToInput.addEventListener("change", function() { renderReport("period"); });
       searchBox.addEventListener("input", renderDaily);
 
       renderMaster();
       renderDaily();
+      refreshGodownsFromServer().then(function() {
+        return refreshMasterFromServer(activeGodown);
+      }).then(function() {
+        return refreshFromServer(activeGodown, dateInput.value);
+      });
       setStatus("Ready (" + activeGodown + " | " + dateInput.value + ")", false);
     })();
 """

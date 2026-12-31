@@ -39,9 +39,10 @@ stock_html_str = f"""<!DOCTYPE html>
 
     <div class="tabs">
       <button type="button" class="secondary tab active" data-tab="daily">Daily Register</button>
-      <button type="button" class="secondary tab admin-only" data-tab="master">Item Master</button>
+      <button type="button" class="secondary tab mgr-admin-only" data-tab="master">Item Master</button>
       <button type="button" class="secondary tab mgr-admin-only" data-tab="monthly">Monthly Report</button>
       <button type="button" class="secondary tab mgr-admin-only" data-tab="yearly">Yearly Report</button>
+      <button type="button" class="secondary tab mgr-admin-only" data-tab="period">Period Report</button>
     </div>
 
     <div class="summary" id="kpiRow"></div>
@@ -130,7 +131,7 @@ stock_html_str = f"""<!DOCTYPE html>
     </div>
 
     <div class="panel" id="panel-master">
-      <div class="add-row admin-only" style="margin-top:0;margin-bottom:12px;">
+      <div class="add-row mgr-admin-only" style="margin-top:0;margin-bottom:12px;">
         <input type="text" id="masterName" placeholder="Item name (e.g. Zinc Ingot, Tape)" style="flex:1;min-width:180px;" />
         <select id="masterUnit" style="width:120px;">
           <option value="pcs">pcs</option>
@@ -209,6 +210,31 @@ stock_html_str = f"""<!DOCTYPE html>
             </tr>
           </thead>
           <tbody id="yearlyBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-period">
+      <div class="controls" style="margin-bottom:10px;">
+        <label>From: <input type="date" id="periodFrom" /></label>
+        <label>To: <input type="date" id="periodTo" /></label>
+        <button type="button" id="btnRunPeriod">Run Period</button>
+        <button type="button" class="secondary mgr-admin-only" id="btnExportPeriod">Export Period CSV</button>
+        <button type="button" class="secondary mgr-admin-only" id="btnExcelPeriod">Export Excel</button>
+        <button type="button" class="secondary mgr-admin-only" id="btnPrintPeriod">Print Preview</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Godown</th><th>Item</th><th>Unit</th>
+              <th class="num">Opening</th><th class="num">Inward</th>
+              <th class="num">Outward</th><th class="num">Sub-Wt (kg)</th>
+              <th class="num">Misc (+/-)</th><th class="num">Closing</th>
+              <th class="num">Adjusted</th><th class="num">Days</th>
+            </tr>
+          </thead>
+          <tbody id="periodBody"></tbody>
         </table>
       </div>
     </div>

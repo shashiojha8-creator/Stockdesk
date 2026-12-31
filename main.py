@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import inspect
 import os
+import re
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
-from fastapi import FastAPI, Header, Request
+from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -41,6 +42,7 @@ from ui_dashboard_ops import DASHBOARD_SCRIPT
 from ui_dashboard import stock_html_str
 
 COOKIE_NAME = "stock_token"
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NO_STORE_HEADERS = {
     "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
     "Pragma": "no-cache",
@@ -137,6 +139,15 @@ def _check_godown_access(username: str, role: str, target_godown: str) -> bool:
     if not allowed:
         return True
     return target_godown.strip().lower() in [g.strip().lower() for g in allowed]
+
+
+def _normalize_iso_date(val: str, field_name: str) -> str:
+    clean = (val or "").strip()
+    if not clean:
+        return ""
+    if not DATE_RE.match(clean):
+        raise ValueError(f"{field_name} must be in YYYY-MM-DD format.")
+    return clean
 
 
 def _save_daily_compat(
@@ -283,8 +294,11 @@ def api_post_master(
     user = _require_user(request, authorization)
     if not user:
         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-    if _role_norm(user) != "admin":
-        return JSONResponse(status_code=403, content={"detail": "Only admin can edit Item Master."})
+    role = _role_norm(user)
+    if role not in ("admin", "manager"):
+        return JSONResponse(status_code=403, content={"detail": "Only admin or manager can edit Item Master."})
+    if not _check_godown_access(user, role, payload.godown):
+        return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
     items = save_master_items(
         godown=payload.godown,
         items=[item.model_dump() for item in payload.items],
@@ -308,6 +322,8 @@ def api_get_daily(
         return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
     if not date.strip():
         return JSONResponse(status_code=400, content={"detail": "date (YYYY-MM-DD) is required"})
+    if not DATE_RE.match(date.strip()):
+        return JSONResponse(status_code=400, content={"detail": "date must be in YYYY-MM-DD format."})
     return get_daily_stock(godown=godown, date_str=date.strip())
 
 
@@ -326,12 +342,22 @@ def api_post_daily(
         return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
     if not payload.date.strip():
         return JSONResponse(status_code=400, content={"detail": "date (YYYY-MM-DD) is required"})
+    if not DATE_RE.match(payload.date.strip()):
+        return JSONResponse(status_code=400, content={"detail": "date must be in YYYY-MM-DD format."})
     if payload.force_unlock and role != "admin":
         return JSONResponse(status_code=403, content={"detail": "Only admin can force-unlock stock."})
     if payload.locked and role not in ("admin", "manager"):
         return JSONResponse(status_code=403, content={"detail": "Only admin or manager can lock day."})
-    if role == "operator" and not payload.misc.strip():
-        return JSONResponse(status_code=400, content={"detail": "misc reason is mandatory for operator entries."})
+
+    has_misc_activity = (
+        any(abs(float(r.misc_qty or 0)) > 0 for r in payload.rows)
+        or any((e.type or "").upper() == "MISC" and abs(float(e.qty or 0)) > 0 for e in payload.ledger)
+    )
+    if role == "operator" and has_misc_activity and not payload.misc.strip():
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "misc reason is mandatory for operator MISC adjustments."},
+        )
     try:
         saved = _save_daily_compat(
             godown=payload.godown,
@@ -352,6 +378,9 @@ def api_post_daily(
 def api_get_reports(
     request: Request,
     godown: str = DEFAULT_GODOWN,
+    mode: str = "period",
+    from_q: str = Query(default="", alias="from"),
+    to_q: str = Query(default="", alias="to"),
     from_date: str = "",
     to_date: str = "",
     authorization: str | None = Header(default=None),
@@ -364,12 +393,40 @@ def api_get_reports(
         return JSONResponse(status_code=403, content={"detail": "Reports are for admin/manager only."})
     if not _check_godown_access(user, role, godown):
         return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
+
+    raw_from = from_q or from_date
+    raw_to = to_q or to_date
+    try:
+        norm_from = _normalize_iso_date(raw_from, "from")
+        norm_to = _normalize_iso_date(raw_to, "to")
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    norm_mode = (mode or "period").strip().lower()
+    if norm_mode == "period" and (not norm_from or not norm_to):
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "Period report requires both 'from' and 'to' dates (YYYY-MM-DD)."},
+        )
+    if norm_from and norm_to and norm_from > norm_to:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "'from' date cannot be after 'to' date."},
+        )
+
     docs: list[dict[str, Any]] = get_reports(
         godown=godown,
-        from_date=from_date.strip(),
-        to_date=to_date.strip(),
+        from_date=norm_from,
+        to_date=norm_to,
     )
-    return {"godown": godown.strip(), "records": docs}
+    return {
+        "godown": godown.strip(),
+        "mode": norm_mode,
+        "from": norm_from,
+        "to": norm_to,
+        "count": len(docs),
+        "records": docs,
+    }
 
 
 if __name__ == "__main__":
