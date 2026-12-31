@@ -305,6 +305,39 @@ def _normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _normalize_ledger(ledger: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for entry in ledger or []:
+        name = str(entry.get("name", "")).strip()
+        if not name:
+            continue
+        entry_type = str(entry.get("type", "OUT")).strip().upper()
+        if entry_type not in ("IN", "OUT", "MISC"):
+            entry_type = "OUT"
+        try:
+            qty = float(entry.get("qty", 0) or 0)
+            qty = 0.0 if qty != qty else round(qty, 3)
+        except (TypeError, ValueError):
+            qty = 0.0
+        try:
+            sub_wt = float(entry.get("sub_wt", 0) or 0)
+            sub_wt = 0.0 if sub_wt != sub_wt else round(sub_wt, 3)
+        except (TypeError, ValueError):
+            sub_wt = 0.0
+        out.append(
+            {
+                "id": str(entry.get("id", "") or "").strip(),
+                "time": str(entry.get("time", "") or "").strip(),
+                "name": name,
+                "type": entry_type,
+                "qty": qty,
+                "sub_wt": sub_wt,
+                "note": str(entry.get("note", "") or "").strip(),
+            }
+        )
+    return out
+
+
 def get_prev_closing_map(godown: str, date_str: str) -> dict[str, float]:
     clean_g = (godown or DEFAULT_GODOWN).strip()
     prev_doc = (
@@ -333,6 +366,7 @@ def get_daily_stock(godown: str, date_str: str) -> dict[str, Any]:
     clean_g = (godown or DEFAULT_GODOWN).strip()
     doc = get_db().daily_stock.find_one({"godown": clean_g, "date": date_str}, {"_id": 0})
     if doc:
+        doc.setdefault("ledger", [])
         return doc
     prev_map = get_prev_closing_map(clean_g, date_str)
     master_items = list_master_items(clean_g)
@@ -355,7 +389,7 @@ def get_daily_stock(godown: str, date_str: str) -> dict[str, Any]:
                 "misc": "",
             }
         )
-    return {"godown": clean_g, "date": date_str, "locked": False, "rows": rows}
+    return {"godown": clean_g, "date": date_str, "locked": False, "rows": rows, "ledger": []}
 
 
 def save_daily_stock(
@@ -366,6 +400,7 @@ def save_daily_stock(
     force_unlock: bool = False,
     actor: str = "",
     misc: str = "",
+    ledger: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     clean_g = (godown or DEFAULT_GODOWN).strip()
     clean_misc = (misc or "").strip()
@@ -375,6 +410,7 @@ def save_daily_stock(
         raise PermissionError(f"Stock for {clean_g} on {date_str} is locked.")
 
     normalized_rows = _normalize_rows(rows)
+    normalized_ledger = _normalize_ledger(ledger)
     if clean_misc:
         for r in normalized_rows:
             if not r.get("misc"):
@@ -386,6 +422,7 @@ def save_daily_stock(
         "locked": bool(locked),
         "misc": clean_misc,
         "rows": normalized_rows,
+        "ledger": normalized_ledger,
         "updated_at": _utc_now_iso(),
         "updated_by": actor,
     }
@@ -405,6 +442,7 @@ def save_daily_stock(
             "force_unlock": bool(force_unlock),
             "misc": clean_misc,
             "rows": len(normalized_rows),
+            "ledger_count": len(normalized_ledger),
         },
     )
     return payload

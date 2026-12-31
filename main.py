@@ -8,7 +8,7 @@ from __future__ import annotations
 import inspect
 import os
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -75,15 +75,27 @@ class StockRowPayload(BaseModel):
     opening: float = 0.0
     inward: float = 0.0
     outward: float = 0.0
+    misc_qty: float = 0.0
     sub_wt: float = 0.0
     note: str = ""
     misc: str = ""
+
+
+class LedgerEntryPayload(BaseModel):
+    id: str = ""
+    time: str = ""
+    name: str
+    type: Literal["IN", "OUT", "MISC"] = "OUT"
+    qty: float = 0.0
+    sub_wt: float = 0.0
+    note: str = ""
 
 
 class DailySavePayload(BaseModel):
     godown: str = DEFAULT_GODOWN
     date: str
     rows: list[StockRowPayload] = Field(default_factory=list)
+    ledger: list[LedgerEntryPayload] = Field(default_factory=list)
     locked: bool = False
     force_unlock: bool = False
     misc: str = ""
@@ -132,6 +144,7 @@ def _save_daily_compat(
     godown: str,
     date_str: str,
     rows: list[dict[str, Any]],
+    ledger: list[dict[str, Any]],
     locked: bool,
     force_unlock: bool,
     actor: str,
@@ -148,6 +161,8 @@ def _save_daily_compat(
     }
     if "misc" in sig.parameters:
         kwargs["misc"] = misc
+    if "ledger" in sig.parameters:
+        kwargs["ledger"] = ledger
     return save_daily_stock(**kwargs)
 
 
@@ -189,38 +204,10 @@ def api_login(payload: LoginPayload):
             "redirect": "/dashboard",
         }
     )
-    response.set_cookie(
-        key=COOKIE_NAME,
-        value=token,
-        httponly=True,
-        samesite="lax",
-        max_age=86400,
-        path="/",
-    )
-    response.set_cookie(
-        key="stock_user",
-        value=username,
-        httponly=False,
-        samesite="lax",
-        max_age=86400,
-        path="/",
-    )
-    response.set_cookie(
-        key="stock_role",
-        value=role,
-        httponly=False,
-        samesite="lax",
-        max_age=86400,
-        path="/",
-    )
-    response.set_cookie(
-        key="stock_godown",
-        value=active_godown,
-        httponly=False,
-        samesite="lax",
-        max_age=86400,
-        path="/",
-    )
+    response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="lax", max_age=86400, path="/")
+    response.set_cookie("stock_user", username, httponly=False, samesite="lax", max_age=86400, path="/")
+    response.set_cookie("stock_role", role, httponly=False, samesite="lax", max_age=86400, path="/")
+    response.set_cookie("stock_godown", active_godown, httponly=False, samesite="lax", max_age=86400, path="/")
     return response
 
 
@@ -229,10 +216,8 @@ def api_logout(request: Request, authorization: str | None = Header(default=None
     token = _extract_token(request, authorization)
     logout_token(token)
     response = JSONResponse(content={"ok": True})
-    response.delete_cookie(key=COOKIE_NAME, path="/")
-    response.delete_cookie(key="stock_user", path="/")
-    response.delete_cookie(key="stock_role", path="/")
-    response.delete_cookie(key="stock_godown", path="/")
+    for k in (COOKIE_NAME, "stock_user", "stock_role", "stock_godown"):
+        response.delete_cookie(key=k, path="/")
     return response
 
 
@@ -352,6 +337,7 @@ def api_post_daily(
             godown=payload.godown,
             date_str=payload.date.strip(),
             rows=[r.model_dump() for r in payload.rows],
+            ledger=[e.model_dump() for e in payload.ledger],
             locked=payload.locked,
             force_unlock=payload.force_unlock,
             actor=user,

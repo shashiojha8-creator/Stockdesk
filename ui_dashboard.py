@@ -27,9 +27,12 @@ stock_html_str = f"""<!DOCTYPE html>
         <input type="text" id="searchBox" placeholder="Search item..." />
         <button type="button" class="warn" id="btnCarry">Carry Prev Closing</button>
         <button type="button" class="secondary" id="btnExportDaily">Export CSV</button>
+        <button type="button" class="secondary" id="btnExportExcel">Export Excel</button>
+        <button type="button" class="secondary" id="btnPrintDaily">Print Preview</button>
         <button type="button" id="btnSaveDate">Save Date</button>
         <button type="button" class="secondary mgr-admin-only" id="btnLockDay">Lock Day</button>
         <button type="button" class="danger admin-only" id="btnForceUnlock">Force Unlock</button>
+        <button type="button" class="secondary" id="btnThemeToggle">Dark Theme</button>
         <button type="button" class="secondary" id="btnLogout">Logout</button>
       </div>
     </div>
@@ -44,29 +47,85 @@ stock_html_str = f"""<!DOCTYPE html>
     <div class="summary" id="kpiRow"></div>
 
     <div class="panel active" id="panel-daily">
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th style="width:48px">S.l</th>
-              <th style="min-width:150px">Item Name</th>
-              <th style="width:85px">Unit</th>
-              <th style="width:95px">Opening</th>
-              <th style="width:92px">Inward (+)</th>
-              <th style="width:92px">Outward (-)</th>
-              <th style="width:95px">Misc (+/-)</th>
-              <th style="width:95px">Sub-Wt (kg)</th>
-              <th style="width:120px">Note</th>
-              <th style="width:98px">Closing</th>
-              <th style="width:58px">Del</th>
-            </tr>
-          </thead>
-          <tbody id="dailyBody"></tbody>
-        </table>
-      </div>
-      <div class="add-row">
-        <button type="button" class="secondary" id="btnSyncMaster">Sync From Item Master</button>
-        <span class="hint" style="margin:0;align-self:center;">Pehle Item Master mein items add karo, phir yahan Opening balance daalo.</span>
+      <div class="desk-grid">
+        <aside class="stock-aside">
+          <div class="aside-head">
+            <strong>Available Stock</strong>
+            <span class="hint" id="availCount">0 items</span>
+          </div>
+          <div class="avail-list" id="availStockList"></div>
+        </aside>
+
+        <div class="desk-main">
+          <div class="entry-card">
+            <div class="entry-row">
+              <select id="entryItem" style="flex:1;min-width:160px;"></select>
+              <select id="entryType" style="width:110px;">
+                <option value="OUT">OUT (-)</option>
+                <option value="IN">IN (+)</option>
+                <option value="MISC">MISC (+/-)</option>
+              </select>
+              <input type="number" id="entryQty" step="0.01" placeholder="Qty" style="width:105px;" />
+              <input type="number" id="entryWt" step="0.001" placeholder="Wt (kg)" style="width:105px;" />
+              <input type="text" id="entryNote" placeholder="Party / bill / note" style="flex:1;min-width:150px;" />
+              <button type="button" id="btnAddEntry">+ Add Entry</button>
+            </div>
+          </div>
+
+          <div class="controls" style="justify-content:space-between;margin-bottom:8px;">
+            <div class="tabs" style="margin:0;">
+              <button type="button" class="secondary ledger-filter active" data-filter="ALL">All Entries</button>
+              <button type="button" class="secondary ledger-filter" data-filter="IN">Inward Ledger</button>
+              <button type="button" class="secondary ledger-filter" data-filter="OUT">Outward Ledger</button>
+              <button type="button" class="secondary ledger-filter" data-filter="MISC">Misc Ledger</button>
+            </div>
+            <span class="hint" id="ledgerSummary" style="margin:0;">IN: 0.00 | OUT: 0.00 | MISC: 0.00</span>
+          </div>
+
+          <div class="table-wrap" style="margin-bottom:14px;">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:74px">Time</th>
+                  <th>Item</th>
+                  <th style="width:78px">Type</th>
+                  <th class="num" style="width:90px">Qty</th>
+                  <th class="num" style="width:90px">Wt (kg)</th>
+                  <th class="num" style="width:105px">Avail After</th>
+                  <th>Note</th>
+                  <th style="width:58px">Del</th>
+                </tr>
+              </thead>
+              <tbody id="ledgerBody"></tbody>
+            </table>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:48px">S.l</th>
+                  <th style="min-width:150px">Item Name</th>
+                  <th style="width:85px">Unit</th>
+                  <th style="width:95px">Opening</th>
+                  <th style="width:92px">Inward (+)</th>
+                  <th style="width:92px">Outward (-)</th>
+                  <th style="width:95px">Misc (+/-)</th>
+                  <th style="width:95px">Sub-Wt (kg)</th>
+                  <th style="width:120px">Note</th>
+                  <th style="width:98px">Closing</th>
+                  <th style="width:58px">Del</th>
+                </tr>
+              </thead>
+              <tbody id="dailyBody"></tbody>
+            </table>
+          </div>
+
+          <div class="add-row">
+            <button type="button" class="secondary" id="btnSyncMaster">Sync From Item Master</button>
+            <span class="hint" style="margin:0;align-self:center;">Inward/Outward Ledger sirf view filter hai; calculation ek hi ledger se hoti hai.</span>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -105,6 +164,8 @@ stock_html_str = f"""<!DOCTYPE html>
       <div class="controls" style="margin-bottom:10px;">
         <label>Month: <input type="month" id="monthPicker" /></label>
         <button type="button" class="secondary mgr-admin-only" id="btnExportMonthly">Export Monthly CSV</button>
+        <button type="button" class="secondary mgr-admin-only" id="btnExcelMonthly">Export Excel</button>
+        <button type="button" class="secondary mgr-admin-only" id="btnPrintMonthly">Print Preview</button>
       </div>
       <div class="table-wrap">
         <table>
@@ -126,6 +187,8 @@ stock_html_str = f"""<!DOCTYPE html>
       <div class="controls" style="margin-bottom:10px;">
         <label>Year: <input type="number" id="yearPicker" min="2020" max="2099" style="width:100px;" /></label>
         <button type="button" class="secondary mgr-admin-only" id="btnExportYearly">Export Yearly CSV</button>
+        <button type="button" class="secondary mgr-admin-only" id="btnExcelYearly">Export Excel</button>
+        <button type="button" class="secondary mgr-admin-only" id="btnPrintYearly">Print Preview</button>
       </div>
       <div class="table-wrap">
         <table>
@@ -141,6 +204,22 @@ stock_html_str = f"""<!DOCTYPE html>
           <tbody id="yearlyBody"></tbody>
         </table>
       </div>
+    </div>
+  </div>
+
+  <div class="print-modal" id="printModal" aria-hidden="true">
+    <div class="print-sheet">
+      <div class="print-head no-print">
+        <div>
+          <strong id="printTitle">Print Preview</strong>
+          <div class="hint" id="printMeta" style="margin:0;"></div>
+        </div>
+        <div class="controls">
+          <button type="button" id="btnPrintNow">Print</button>
+          <button type="button" class="secondary" id="btnClosePrint">Close</button>
+        </div>
+      </div>
+      <div class="table-wrap" id="printBody"></div>
     </div>
   </div>
 

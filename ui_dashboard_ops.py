@@ -30,6 +30,22 @@ DASHBOARD_SCRIPT = """
       setS("stock_role", role);
       document.body.setAttribute("data-role", role);
 
+      var THEME_KEY = "skj_dash_theme_v1";
+      var btnTheme = document.getElementById("btnThemeToggle");
+      function applyTheme(nextTheme) {
+        var t = nextTheme === "dark" ? "dark" : "light";
+        document.body.setAttribute("data-theme", t);
+        setS(THEME_KEY, t);
+        if (btnTheme) btnTheme.textContent = t === "dark" ? "Light Theme" : "Dark Theme";
+      }
+      applyTheme(getS(THEME_KEY) || "light");
+      if (btnTheme) {
+        btnTheme.addEventListener("click", function() {
+          var cur = document.body.getAttribute("data-theme") || "light";
+          applyTheme(cur === "dark" ? "light" : "dark");
+        });
+      }
+
       var username = getS("stock_user") || getCookie("stock_user") || "";
       var userBadge = document.getElementById("userBadge");
       if (userBadge) userBadge.textContent = "User: " + (username || "-");
@@ -47,6 +63,7 @@ DASHBOARD_SCRIPT = """
       var GODOWNS_KEY = "sk_godowns_v6";
       var MASTER_KEY = "sk_master_v6";
       var PREFIX = "sk_daily_v6_";
+      var LEDGER_PREFIX = "sk_ledger_v6_";
 
       var godowns = ["Dhanbad"];
       try { var gRaw = JSON.parse(getS(GODOWNS_KEY)); if (Array.isArray(gRaw) && gRaw.length) godowns = gRaw; } catch (e) {}
@@ -77,6 +94,7 @@ DASHBOARD_SCRIPT = """
       yearPicker.value = today.slice(0, 4);
 
       function dayKey(g, d) { return PREFIX + g + "_" + d; }
+      function ledgerKey(g, d) { return LEDGER_PREFIX + g + "_" + d; }
       function lockKey(g, d) { return "sk_lock_v6_" + g + "_" + d; }
       function isDayLocked(g, d) { return getS(lockKey(g, d)) === "1"; }
       function calcClosing(r) { return Number((Number(r.opening || 0) + Number(r.inward || 0) - Number(r.outward || 0)).toFixed(3)); }
@@ -118,8 +136,47 @@ DASHBOARD_SCRIPT = """
         var p = prevDay(g, target);
         return buildFromMaster(p ? p.rows : []);
       }
+      function loadLedger(g, d) {
+        try {
+          var arr = JSON.parse(getS(ledgerKey(g, d))) || [];
+          return Array.isArray(arr) ? arr : [];
+        } catch (e) { return []; }
+      }
+      function saveLedger(g, d, arr) {
+        setS(ledgerKey(g, d), JSON.stringify(arr || []));
+      }
 
       var dailyRows = loadDay(activeGodown, dateInput.value);
+      var ledgerEntries = loadLedger(activeGodown, dateInput.value);
+      var ledgerFilter = "ALL"; // ALL | IN | OUT | MISC
+
+      function recomputeDailyFromLedger() {
+        var byName = {};
+        ledgerEntries.forEach(function(e) {
+          var k = String(e.name || "").trim().toLowerCase();
+          if (!k) return;
+          if (!byName[k]) byName[k] = { inward: 0, outward: 0, misc_qty: 0, sub_wt: 0, notes: [] };
+          var qty = Number(e.qty || 0);
+          var wt = Number(e.sub_wt || 0);
+          if (e.type === "IN") byName[k].inward += qty;
+          else if (e.type === "OUT") byName[k].outward += qty;
+          else if (e.type === "MISC") byName[k].misc_qty += qty;
+          byName[k].sub_wt += wt;
+          if (e.note) byName[k].notes.push(e.note);
+        });
+        dailyRows = dailyRows.map(function(r) {
+          var k = String(r.name || "").trim().toLowerCase();
+          var agg = byName[k];
+          if (!agg) return Object.assign({}, r, { inward: 0, outward: 0, misc_qty: 0, sub_wt: 0 });
+          return Object.assign({}, r, {
+            inward: Number(agg.inward.toFixed(3)),
+            outward: Number(agg.outward.toFixed(3)),
+            misc_qty: Number(agg.misc_qty.toFixed(3)),
+            sub_wt: Number(agg.sub_wt.toFixed(3)),
+            note: agg.notes.length ? agg.notes[agg.notes.length - 1] : (r.note || "")
+          });
+        });
+      }
 
       function unitOpts(sel) {
         return UNITS.map(function(u) { return '<option value="' + u + '"' + (u === sel ? " selected" : "") + '>' + u + '</option>'; }).join("");
@@ -146,12 +203,99 @@ DASHBOARD_SCRIPT = """
           '<div class="kpi"><small>Negative / Lock</small><strong style="color:' + (neg ? "#dc2626" : "#15803d") + '">' + neg + ' (' + lockTag + ')</strong></div>';
       }
 
+      function renderEntrySelect() {
+        var sel = document.getElementById("entryItem");
+        if (!sel) return;
+        var prevVal = sel.value;
+        var names = dailyRows.map(function(r) { return r.name; });
+        if (!names.length) {
+          sel.innerHTML = '<option value="">-- Item Master mein item add karo --</option>';
+          return;
+        }
+        sel.innerHTML = names.map(function(n) { return '<option value="' + n + '">' + n + '</option>'; }).join("");
+        if (prevVal && names.indexOf(prevVal) !== -1) sel.value = prevVal;
+      }
+
+      function renderAvailableStock() {
+        var q = (searchBox.value || "").toLowerCase();
+        var list = document.getElementById("availStockList");
+        var cnt = document.getElementById("availCount");
+        if (!list) return;
+        var filtered = dailyRows.filter(function(r) {
+          return !q || String(r.name || "").toLowerCase().indexOf(q) !== -1;
+        });
+        if (cnt) cnt.textContent = filtered.length + " items";
+        if (!filtered.length) {
+          list.innerHTML = '<div class="hint">No matching stock</div>';
+          return;
+        }
+        list.innerHTML = filtered.map(function(r) {
+          var avail = calcAdjusted(r);
+          return '<div class="avail-item ' + (avail < 0 ? "low" : "") + '" data-name="' + r.name + '">' +
+            '<div><strong>' + r.name + '</strong><br><small style="color:#6b7280;">' + (r.unit || "pcs") + '</small></div>' +
+            '<strong class="' + (avail < 0 ? "neg" : "") + '">' + avail.toFixed(2) + '</strong>' +
+          '</div>';
+        }).join("");
+      }
+
+      function renderLedger() {
+        var tbody = document.getElementById("ledgerBody");
+        var sumEl = document.getElementById("ledgerSummary");
+        if (!tbody) return;
+
+        var running = {};
+        dailyRows.forEach(function(r) { running[String(r.name).toLowerCase()] = Number(r.opening || 0); });
+
+        var inTotal = 0, outTotal = 0, miscTotal = 0, shown = 0;
+        var rowsHtml = [];
+
+        ledgerEntries.forEach(function(e, idx) {
+          var k = String(e.name || "").toLowerCase();
+          var qty = Number(e.qty || 0);
+          var cur = (running[k] != null ? running[k] : 0);
+          if (e.type === "IN") { cur += qty; inTotal += qty; }
+          else if (e.type === "OUT") { cur -= qty; outTotal += qty; }
+          else { cur += qty; miscTotal += qty; }
+          running[k] = Number(cur.toFixed(3));
+
+          if (ledgerFilter !== "ALL" && e.type !== ledgerFilter) return;
+          shown++;
+
+          var badge = e.type === "IN" ? "IN (+)" : (e.type === "OUT" ? "OUT (-)" : "MISC");
+          rowsHtml.push(
+            '<tr>' +
+              '<td>' + (e.time || "-") + '</td>' +
+              '<td>' + e.name + '</td>' +
+              '<td>' + badge + '</td>' +
+              '<td class="num">' + qty.toFixed(2) + '</td>' +
+              '<td class="num">' + Number(e.sub_wt || 0).toFixed(3) + '</td>' +
+              '<td class="num closing ' + (running[k] < 0 ? "neg" : "") + '">' + running[k].toFixed(2) + '</td>' +
+              '<td>' + (e.note || "") + '</td>' +
+              '<td><button type="button" class="danger l-del" data-i="' + idx + '">X</button></td>' +
+            '</tr>'
+          );
+        });
+
+        if (sumEl) {
+          sumEl.textContent = "IN: " + inTotal.toFixed(2) + " | OUT: " + outTotal.toFixed(2) + " | MISC: " + miscTotal.toFixed(2);
+        }
+
+        if (!shown) {
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#6b7280;">Is filter (' + ledgerFilter + ') mein aaj ki koi entry nahi hai.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rowsHtml.join("");
+      }
+
       function renderDaily() {
         var q = (searchBox.value || "").toLowerCase();
         var tbody = document.getElementById("dailyBody");
         if (!dailyRows.length) {
           tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:#6b7280;">Item Master khali hai. Admin "Item Master" tab mein items add kare.</td></tr>';
           renderKPIs();
+          renderEntrySelect();
+          renderAvailableStock();
+          renderLedger();
           return;
         }
         var html = "";
@@ -175,6 +319,9 @@ DASHBOARD_SCRIPT = """
         });
         tbody.innerHTML = html || '<tr><td colspan="11" style="text-align:center;color:#6b7280;">Search se match nahi hua.</td></tr>';
         renderKPIs();
+        renderEntrySelect();
+        renderAvailableStock();
+        renderLedger();
       }
 
       function renderMaster() {
@@ -207,6 +354,7 @@ DASHBOARD_SCRIPT = """
             if (!k) return;
             var closing = calcClosing(r);
             var miscVal = parseMiscNum(r);
+            var adj = calcAdjusted(r);
             if (!map[k]) {
               map[k] = {
                 godown: activeGodown,
@@ -218,7 +366,7 @@ DASHBOARD_SCRIPT = """
                 sub_wt: 0,
                 misc_sum: 0,
                 closing: closing,
-                adjusted: Number((closing + miscVal).toFixed(3)),
+                adjusted: adj,
                 days: 0
               };
             }
@@ -227,7 +375,7 @@ DASHBOARD_SCRIPT = """
             map[k].sub_wt += Number(r.sub_wt || 0);
             map[k].misc_sum = Number((map[k].misc_sum + miscVal).toFixed(3));
             map[k].closing = closing;
-            map[k].adjusted = Number((closing + map[k].misc_sum).toFixed(3));
+            map[k].adjusted = adj;
             map[k].days += 1;
           });
         });
@@ -255,14 +403,81 @@ DASHBOARD_SCRIPT = """
         }).join("");
       }
 
+      function escHtml(v) {
+        return String(v == null ? "" : v)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
       function downloadCSV(filename, lines) {
-        var blob = new Blob([lines.join("\\n")], { type: "text/csv" });
+        var blob = new Blob([lines.join("\\n")], { type: "text/csv;charset=utf-8;" });
         var a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
         a.download = filename;
         document.body.appendChild(a);
         a.click();
         a.remove();
+      }
+
+      function downloadExcel(filename, title, headers, rows) {
+        var th = headers.map(function(h) { return "<th>" + escHtml(h) + "</th>"; }).join("");
+        var trs = rows.map(function(r) {
+          return "<tr>" + r.map(function(c) { return "<td>" + escHtml(c) + "</td>"; }).join("") + "</tr>";
+        }).join("");
+        var html =
+          '<html><head><meta charset="UTF-8"></head><body>' +
+          '<h3>' + escHtml(title) + '</h3>' +
+          '<table border="1"><thead><tr>' + th + '</tr></thead><tbody>' + trs + '</tbody></table>' +
+          '</body></html>';
+        var blob = new Blob(["\\uFEFF" + html], { type: "application/vnd.ms-excel;charset=utf-8;" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+
+      function openPrintPreview(title, meta, headers, rows) {
+        var modal = document.getElementById("printModal");
+        var titleEl = document.getElementById("printTitle");
+        var metaEl = document.getElementById("printMeta");
+        var bodyEl = document.getElementById("printBody");
+        if (!modal || !bodyEl) { window.print(); return; }
+        if (titleEl) titleEl.textContent = title;
+        if (metaEl) metaEl.textContent = meta;
+        var th = headers.map(function(h) { return "<th>" + escHtml(h) + "</th>"; }).join("");
+        var trs = rows.map(function(r) {
+          return "<tr>" + r.map(function(c) { return "<td>" + escHtml(c) + "</td>"; }).join("") + "</tr>";
+        }).join("");
+        bodyEl.innerHTML = "<table><thead><tr>" + th + "</tr></thead><tbody>" + trs + "</tbody></table>";
+        modal.className = "print-modal open";
+        modal.setAttribute("aria-hidden", "false");
+      }
+
+      function getDailyExportData() {
+        var headers = ["Godown","Sl","Item","Unit","Opening","Inward","Outward","Misc_Qty","SubWt_kg","Note","Adjusted_Closing"];
+        var rows = dailyRows.map(function(r, i) {
+          return [
+            activeGodown, i + 1, r.name, r.unit || "pcs",
+            r.opening, r.inward, r.outward, parseMiscNum(r),
+            r.sub_wt || 0, r.note || "", calcAdjusted(r)
+          ];
+        });
+        return { headers: headers, rows: rows };
+      }
+
+      function getReportExportData(mode) {
+        var isM = mode === "monthly";
+        var target = isM ? monthPicker.value : String(yearPicker.value);
+        var data = aggregate(function(d) { return isM ? d.indexOf(target) === 0 : d.indexOf(target + "-") === 0; });
+        var headers = ["Godown","Item","Unit","Opening","Inward","Outward","SubWt_kg","Misc_Sum","Closing","Adjusted","Days"];
+        var rows = data.map(function(r) {
+          return [r.godown, r.name, r.unit, r.opening, r.inward, r.outward, r.sub_wt, r.misc_sum, r.closing, r.adjusted, r.days];
+        });
+        return { target: target, headers: headers, rows: rows };
       }
 
       function syncDailyToServer(targetDate, lockedFlag, forceUnlock, miscReason) {
@@ -274,29 +489,21 @@ DASHBOARD_SCRIPT = """
             godown: activeGodown,
             date: targetDate,
             rows: dailyRows,
+            ledger: ledgerEntries,
             locked: !!lockedFlag,
             misc: miscReason || "",
             force_unlock: !!forceUnlock
           })
         }).then(function(res) {
-          if (res.status === 423) {
-            setStatus("423: Server lock active (" + targetDate + ")", true);
-            return { ok: false, status: 423 };
-          }
-          if (res.status === 403) {
-            setStatus("403: Permission denied by server", true);
-            return { ok: false, status: 403 };
-          }
+          if (res.status === 423) { setStatus("423: Server lock active (" + targetDate + ")", true); return { ok: false, status: 423 }; }
+          if (res.status === 403) { setStatus("403: Permission denied by server", true); return { ok: false, status: 403 }; }
           if (res.status === 400) {
             return res.json().catch(function() { return {}; }).then(function(d) {
               setStatus("400: " + (d.detail || "Invalid payload"), true);
               return { ok: false, status: 400 };
             });
           }
-          if (!res.ok) {
-            setStatus("Server error (" + res.status + ")", true);
-            return { ok: false, status: res.status };
-          }
+          if (!res.ok) { setStatus("Server error (" + res.status + ")", true); return { ok: false, status: res.status }; }
           return { ok: true, status: res.status };
         }).catch(function() {
           setStatus("Offline/local save only (server unreachable)", true);
@@ -318,6 +525,78 @@ DASHBOARD_SCRIPT = """
           setStatus("Ready (" + activeGodown + " | " + mode + ")", false);
         });
       });
+
+      document.querySelectorAll(".ledger-filter").forEach(function(btn) {
+        btn.addEventListener("click", function() {
+          ledgerFilter = btn.getAttribute("data-filter") || "ALL";
+          document.querySelectorAll(".ledger-filter").forEach(function(b) {
+            b.className = "secondary ledger-filter" + (b === btn ? " active" : "");
+          });
+          renderLedger();
+        });
+      });
+
+      var availListEl = document.getElementById("availStockList");
+      if (availListEl) {
+        availListEl.addEventListener("click", function(e) {
+          var card = e.target.closest ? e.target.closest(".avail-item") : null;
+          if (!card) return;
+          var sel = document.getElementById("entryItem");
+          if (sel) sel.value = card.getAttribute("data-name") || "";
+        });
+      }
+
+      var btnAddEntry = document.getElementById("btnAddEntry");
+      if (btnAddEntry) {
+        btnAddEntry.addEventListener("click", function() {
+          if (isDayLocked(activeGodown, dateInput.value) && role !== "admin") {
+            setStatus("423: Day locked hai (" + dateInput.value + ")", true);
+            return;
+          }
+          var name = (document.getElementById("entryItem").value || "").trim();
+          var type = document.getElementById("entryType").value || "OUT";
+          var qty = parseFloat(document.getElementById("entryQty").value || "0");
+          var wt = parseFloat(document.getElementById("entryWt").value || "0");
+          var note = (document.getElementById("entryNote").value || "").trim();
+          if (!name || isNaN(qty) || qty === 0) {
+            setStatus("Item aur non-zero Qty daalo", true);
+            return;
+          }
+          var nowTime = new Date().toTimeString().slice(0, 5);
+          ledgerEntries.push({
+            id: Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+            time: nowTime,
+            name: name,
+            type: type,
+            qty: qty,
+            sub_wt: isNaN(wt) ? 0 : wt,
+            note: note
+          });
+          saveLedger(activeGodown, dateInput.value, ledgerEntries);
+          recomputeDailyFromLedger();
+          setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
+          document.getElementById("entryQty").value = "";
+          document.getElementById("entryWt").value = "";
+          document.getElementById("entryNote").value = "";
+          renderDaily();
+          setStatus("Entry added: " + type + " " + name, false);
+        });
+      }
+
+      var ledgerBodyEl = document.getElementById("ledgerBody");
+      if (ledgerBodyEl) {
+        ledgerBodyEl.addEventListener("click", function(e) {
+          if (e.target.className.indexOf("l-del") === -1) return;
+          var idx = Number(e.target.getAttribute("data-i"));
+          if (isNaN(idx) || !ledgerEntries[idx]) return;
+          ledgerEntries.splice(idx, 1);
+          saveLedger(activeGodown, dateInput.value, ledgerEntries);
+          recomputeDailyFromLedger();
+          setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
+          renderDaily();
+          setStatus("Entry removed", false);
+        });
+      }
 
       document.getElementById("btnAddMaster").addEventListener("click", function() {
         if (role !== "admin") { setStatus("403: Sirf Admin Item Master add kar sakta hai", true); return; }
@@ -367,6 +646,7 @@ DASHBOARD_SCRIPT = """
         }
         if (e.target.className.indexOf("d-wt") !== -1) dailyRows[i].sub_wt = parseFloat(e.target.value || 0);
         if (e.target.className.indexOf("d-note") !== -1) dailyRows[i].note = e.target.value;
+        setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
         renderDaily();
       });
 
@@ -374,6 +654,7 @@ DASHBOARD_SCRIPT = """
         if (role !== "admin" || e.target.className.indexOf("d-del") === -1) return;
         var i = Number(e.target.getAttribute("data-i"));
         dailyRows.splice(i, 1);
+        setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
         renderDaily();
       });
 
@@ -384,6 +665,7 @@ DASHBOARD_SCRIPT = """
           var ex = map[String(m.name).toLowerCase()];
           return ex || { name: m.name, unit: m.unit || "pcs", opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: m.note || "", misc: "" };
         });
+        recomputeDailyFromLedger();
         renderDaily();
         setStatus("Synced from Item Master", false);
       });
@@ -395,8 +677,10 @@ DASHBOARD_SCRIPT = """
         prev.rows.forEach(function(r) { map[String(r.name).toLowerCase()] = r; });
         dailyRows = dailyRows.map(function(r) {
           var p = map[String(r.name).toLowerCase()];
-          return p ? { name: r.name, unit: r.unit, opening: calcAdjusted(p), inward: r.inward, outward: r.outward, sub_wt: r.sub_wt, misc_qty: 0, note: r.note, misc: "" } : r;
+          return p ? { name: r.name, unit: r.unit, opening: calcAdjusted(p), inward: r.inward, outward: r.outward, sub_wt: r.sub_wt, misc_qty: r.misc_qty, note: r.note, misc: "" } : r;
         });
+        recomputeDailyFromLedger();
+        setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
         renderDaily();
         setStatus("Carried closing from " + prev.date, false);
       });
@@ -427,6 +711,7 @@ DASHBOARD_SCRIPT = """
           dailyRows.forEach(function(r) { r.misc = miscReason; });
         }
         setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
+        saveLedger(activeGodown, targetDate, ledgerEntries);
         var nextLocked = forceUnlock ? false : locked;
         syncDailyToServer(targetDate, nextLocked, forceUnlock, miscReason).then(function(res) {
           if (res && res.ok) {
@@ -440,14 +725,10 @@ DASHBOARD_SCRIPT = """
       var btnLockDay = document.getElementById("btnLockDay");
       if (btnLockDay) {
         btnLockDay.addEventListener("click", function() {
-          if (role !== "admin" && role !== "manager") {
-            setStatus("403: Sirf Admin / Manager Day Lock kar sakta hai", true);
-            return;
-          }
+          if (role !== "admin" && role !== "manager") { setStatus("403: Sirf Admin / Manager Day Lock kar sakta hai", true); return; }
           var targetDate = dateInput.value;
-          var lockNote = role === "operator" ? "Day locked" : "";
           setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
-          syncDailyToServer(targetDate, true, false, lockNote).then(function(res) {
+          syncDailyToServer(targetDate, true, false, "").then(function(res) {
             if (res && res.ok) {
               setS(lockKey(activeGodown, targetDate), "1");
               renderKPIs();
@@ -460,10 +741,7 @@ DASHBOARD_SCRIPT = """
       var btnForceUnlock = document.getElementById("btnForceUnlock");
       if (btnForceUnlock) {
         btnForceUnlock.addEventListener("click", function() {
-          if (role !== "admin") {
-            setStatus("403: Sirf Admin Force Unlock kar sakta hai", true);
-            return;
-          }
+          if (role !== "admin") { setStatus("403: Sirf Admin Force Unlock kar sakta hai", true); return; }
           var targetDate = dateInput.value;
           if (!window.confirm("Force unlock " + activeGodown + " (" + targetDate + ")?")) return;
           setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
@@ -478,40 +756,106 @@ DASHBOARD_SCRIPT = """
       }
 
       document.getElementById("btnExportDaily").addEventListener("click", function() {
-        var lines = ["Godown,Sl,Item,Unit,Opening,Inward,Outward,Misc_Qty,SubWt_kg,Note,Adjusted_Closing"];
-        dailyRows.forEach(function(r, i) {
-          var mv = parseMiscNum(r);
-          lines.push('"' + activeGodown + '",' + (i + 1) + ',"' + r.name + '",' + (r.unit || "pcs") + ',' + r.opening + ',' + r.inward + ',' + r.outward + ',' + mv + ',' + (r.sub_wt || 0) + ',"' + (r.note || "") + '",' + calcAdjusted(r));
+        var d = getDailyExportData();
+        var lines = [d.headers.join(",")];
+        d.rows.forEach(function(r) {
+          lines.push('"' + r[0] + '",' + r[1] + ',"' + r[2] + '",' + r[3] + ',' + r[4] + ',' + r[5] + ',' + r[6] + ',' + r[7] + ',' + r[8] + ',"' + r[9] + '",' + r[10]);
         });
         downloadCSV("stock_" + activeGodown + "_" + dateInput.value + ".csv", lines);
       });
 
+      var btnExportExcel = document.getElementById("btnExportExcel");
+      if (btnExportExcel) {
+        btnExportExcel.addEventListener("click", function() {
+          var d = getDailyExportData();
+          downloadExcel(
+            "stock_" + activeGodown + "_" + dateInput.value + ".xls",
+            "SKJ StockDesk Daily - " + activeGodown + " (" + dateInput.value + ")",
+            d.headers, d.rows
+          );
+        });
+      }
+
+      var btnPrintDaily = document.getElementById("btnPrintDaily");
+      if (btnPrintDaily) {
+        btnPrintDaily.addEventListener("click", function() {
+          var d = getDailyExportData();
+          openPrintPreview(
+            "Daily Register - " + activeGodown,
+            "Date: " + dateInput.value + " | Role: " + role.toUpperCase(),
+            d.headers, d.rows
+          );
+        });
+      }
+
       document.getElementById("btnExportMonthly").addEventListener("click", function() {
         if (role === "operator") { setStatus("403: Export sirf Admin / Manager ke liye hai", true); return; }
-        var t = monthPicker.value;
-        var data = aggregate(function(d) { return d.indexOf(t) === 0; });
-        var lines = ["Godown,Item,Unit,Opening,Inward,Outward,SubWt_kg,Misc_Sum,Closing,Adjusted,Days"];
-        data.forEach(function(r) { lines.push('"' + r.godown + '","' + r.name + '",' + r.unit + ',' + r.opening + ',' + r.inward + ',' + r.outward + ',' + r.sub_wt + ',' + r.misc_sum + ',' + r.closing + ',' + r.adjusted + ',' + r.days); });
-        downloadCSV("stock_" + activeGodown + "_monthly_" + t + ".csv", lines);
+        var d = getReportExportData("monthly");
+        var lines = [d.headers.join(",")];
+        d.rows.forEach(function(r) { lines.push('"' + r[0] + '","' + r[1] + '",' + r[2] + ',' + r[3] + ',' + r[4] + ',' + r[5] + ',' + r[6] + ',' + r[7] + ',' + r[8] + ',' + r[9] + ',' + r[10]); });
+        downloadCSV("stock_" + activeGodown + "_monthly_" + d.target + ".csv", lines);
       });
+
+      var btnExcelMonthly = document.getElementById("btnExcelMonthly");
+      if (btnExcelMonthly) {
+        btnExcelMonthly.addEventListener("click", function() {
+          if (role === "operator") { setStatus("403: Export sirf Admin / Manager ke liye hai", true); return; }
+          var d = getReportExportData("monthly");
+          downloadExcel("stock_" + activeGodown + "_monthly_" + d.target + ".xls", "Monthly Report - " + activeGodown + " (" + d.target + ")", d.headers, d.rows);
+        });
+      }
+
+      var btnPrintMonthly = document.getElementById("btnPrintMonthly");
+      if (btnPrintMonthly) {
+        btnPrintMonthly.addEventListener("click", function() {
+          if (role === "operator") { setStatus("403: Print sirf Admin / Manager ke liye hai", true); return; }
+          var d = getReportExportData("monthly");
+          openPrintPreview("Monthly Report - " + activeGodown, "Month: " + d.target, d.headers, d.rows);
+        });
+      }
 
       document.getElementById("btnExportYearly").addEventListener("click", function() {
         if (role === "operator") { setStatus("403: Export sirf Admin / Manager ke liye hai", true); return; }
-        var t = String(yearPicker.value);
-        var data = aggregate(function(d) { return d.indexOf(t + "-") === 0; });
-        var lines = ["Godown,Item,Unit,Opening,Inward,Outward,SubWt_kg,Misc_Sum,Closing,Adjusted,Days"];
-        data.forEach(function(r) { lines.push('"' + r.godown + '","' + r.name + '",' + r.unit + ',' + r.opening + ',' + r.inward + ',' + r.outward + ',' + r.sub_wt + ',' + r.misc_sum + ',' + r.closing + ',' + r.adjusted + ',' + r.days); });
-        downloadCSV("stock_" + activeGodown + "_yearly_" + t + ".csv", lines);
+        var d = getReportExportData("yearly");
+        var lines = [d.headers.join(",")];
+        d.rows.forEach(function(r) { lines.push('"' + r[0] + '","' + r[1] + '",' + r[2] + ',' + r[3] + ',' + r[4] + ',' + r[5] + ',' + r[6] + ',' + r[7] + ',' + r[8] + ',' + r[9] + ',' + r[10]); });
+        downloadCSV("stock_" + activeGodown + "_yearly_" + d.target + ".csv", lines);
       });
+
+      var btnExcelYearly = document.getElementById("btnExcelYearly");
+      if (btnExcelYearly) {
+        btnExcelYearly.addEventListener("click", function() {
+          if (role === "operator") { setStatus("403: Export sirf Admin / Manager ke liye hai", true); return; }
+          var d = getReportExportData("yearly");
+          downloadExcel("stock_" + activeGodown + "_yearly_" + d.target + ".xls", "Yearly Report - " + activeGodown + " (" + d.target + ")", d.headers, d.rows);
+        });
+      }
+
+      var btnPrintYearly = document.getElementById("btnPrintYearly");
+      if (btnPrintYearly) {
+        btnPrintYearly.addEventListener("click", function() {
+          if (role === "operator") { setStatus("403: Print sirf Admin / Manager ke liye hai", true); return; }
+          var d = getReportExportData("yearly");
+          openPrintPreview("Yearly Report - " + activeGodown, "Year: " + d.target, d.headers, d.rows);
+        });
+      }
+
+      var btnPrintNow = document.getElementById("btnPrintNow");
+      if (btnPrintNow) btnPrintNow.addEventListener("click", function() { window.print(); });
+
+      var btnClosePrint = document.getElementById("btnClosePrint");
+      if (btnClosePrint) {
+        btnClosePrint.addEventListener("click", function() {
+          var modal = document.getElementById("printModal");
+          if (modal) { modal.className = "print-modal"; modal.setAttribute("aria-hidden", "true"); }
+        });
+      }
 
       document.getElementById("btnLogout").addEventListener("click", function() {
         fetch("/api/logout", { method: "POST", credentials: "same-origin", headers: authHeaders() })
           .catch(function() {})
           .finally(function() {
-            delS("stock_token");
-            delS("stock_role");
-            delS("stock_godown");
-            delS("stock_user");
+            delS("stock_token"); delS("stock_role"); delS("stock_godown"); delS("stock_user");
             document.cookie = "stock_token=; path=/; max-age=0; SameSite=Lax";
             document.cookie = "stock_role=; path=/; max-age=0; SameSite=Lax";
             document.cookie = "stock_godown=; path=/; max-age=0; SameSite=Lax";
@@ -530,9 +874,14 @@ DASHBOARD_SCRIPT = """
         activeGodown = nextG;
         setS("stock_godown", activeGodown);
         dailyRows = loadDay(activeGodown, dateInput.value);
+        ledgerEntries = loadLedger(activeGodown, dateInput.value);
         renderDaily();
       });
-      dateInput.addEventListener("change", function() { dailyRows = loadDay(activeGodown, dateInput.value); renderDaily(); });
+      dateInput.addEventListener("change", function() {
+        dailyRows = loadDay(activeGodown, dateInput.value);
+        ledgerEntries = loadLedger(activeGodown, dateInput.value);
+        renderDaily();
+      });
       monthPicker.addEventListener("change", function() { renderReport("monthly"); });
       yearPicker.addEventListener("change", function() { renderReport("yearly"); });
       searchBox.addEventListener("input", renderDaily);

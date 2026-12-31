@@ -20,14 +20,16 @@ URI_TEMPLATE = (
 
 TRACKER: dict[str, Any] = {
     "project": "SKJ StockDesk",
-    "last_updated": "2026-12-30",
-    "environment": "Android / Pydroid 3 (no laptop, mobile-first workflow)",
+    "last_updated": "2026-12-31",
+    "environment": "Android / Pydroid 3 + Termux (no laptop, mobile-first workflow)",
     "default_godown": "Dhanbad",
     "future_godowns": ["Guwahati", "Bokaro"],
     "roles": ["admin", "manager", "operator"],
     "hosting": {
-        "current": "127.0.0.1:8000",
-        "target_cloud": "Render / Cloud",
+        "current": "https://stockdesk-pgyu.onrender.com",
+        "provider": "Render Web Service (Free Tier, main branch, Virginia)",
+        "runtime": "uvicorn main:app (plain uvicorn for aarch64 compatibility)",
+        "target_cloud": "Render / Cloud (live)",
     },
     "database": {
         "provider": "MongoDB Atlas (single source of truth)",
@@ -44,6 +46,7 @@ TRACKER: dict[str, Any] = {
             "godowns",
             "item_master",
             "daily_stock",
+            "stock_movements",  # Phase 2 planned append-only ledger
             "audit_logs",
         ],
         "dns_override": ["8.8.8.8", "1.1.1.1"],
@@ -57,35 +60,36 @@ TRACKER: dict[str, Any] = {
     },
     "files": {
         "main.py": (
-            "patched_contract (3-tier RBAC guards on godowns/master/daily/reports, "
-            "/api/daily + /api/daily/save alias, misc payload, stock_role/stock_godown cookies)"
+            "synced_2026_12_31 (3-tier RBAC, /api/daily + /api/daily/save alias, "
+            "LedgerEntryPayload + DailySavePayload.ledger, _save_daily_compat)"
         ),
         "auth.py": (
             "patched_contract (role normalization, get_user_godowns(), "
             "session expiry check, pbkdf2_sha256 + sha256 compat)"
         ),
         "ui_theme.py": (
-            "patched_2026_12_30 (.mgr-admin-only RBAC CSS added, "
-            "non-tiling background + mobile spacing)"
+            "synced_2026_12_31 (.desk-grid, .ledger-filter.active, "
+            ".print-modal, @media print, .mgr-admin-only RBAC CSS)"
         ),
         "ui_login.py": (
             "updated_2026_12_29 (exports login_html_str, multi-godown select, "
             "stock_token/stock_godown/stock_role storage, lowercase import fix)"
         ),
-        "ui_dashboard.py": (
-            "patched_2026_12_30 (btnLockDay, btnForceUnlock, "
-            "mgr-admin-only tabs/export buttons)"
+        "dashboard.py": (
+            "synced_2026_12_31 (All/Inward/Outward/Misc ledger filters, "
+            "CSV/Excel/Print on Daily/Monthly/Yearly, #printModal)"
         ),
         "ui_dashboard_ops.py": (
-            "patched_2026_12_30 (3-role normalization, godown lock, "
-            "operator misc prompt, 423 guard, full logout cleanup)"
+            "synced_2026_12_31 (single-source ledgerEntries, recomputeDailyFromLedger, "
+            "CSV + UTF-8 BOM .xls export, Print Preview, lock/unlock + sync)"
         ),
-        "ui_pages.py": "legacy_reference (split into ui_login.py, ui_dashboard.py, ui_dashboard_ops.py)",
+        "ui_pages.py": "legacy_reference (split into ui_login.py, dashboard.py, ui_dashboard_ops.py)",
         "storage.py": (
-            "patched_contract (INITIAL_GODOWNS includes Bokaro, "
-            "misc persistence + force_unlock/misc audit_logs)"
+            "synced_2026_12_31 (rows + ledger persistence, _normalize_ledger, "
+            "misc_qty/adjusted_closing, audit_logs.ledger_count)"
         ),
-        "tracker.py": "updated_2026_12_30",
+        ".gitignore": "updated_2026_12_30 (ignores __pycache__/, *.pyc, .env, pwd.py, testrt.py)",
+        "tracker.py": "updated_2026_12_31 (ledger view, CSV/Excel/Print & handoff synced)",
     },
     "completed_work": [
         "Confirmed .env exists at /storage/emulated/0/Stock dhanbad/.env (Pydroid 3 file picker hides dotfiles).",
@@ -94,23 +98,34 @@ TRACKER: dict[str, Any] = {
         "Verified ping_db() == True and ensure_indexes_and_seed() OK against MongoDB Atlas Cluster0.",
         "Fixed tracker.py load_dotenv_if_present() with candidate paths, utf-8-sig, and empty-env guard.",
         "Updated auth.py with get_secret_key(), get_user_role(), get_user_godowns(), expiry check, and role normalization.",
-        "Updated main.py with 3-tier RBAC checks, godown scoping, /api/daily + /api/daily/save alias, and cookie sync.",
+        "Updated main.py with 3-tier RBAC checks, godown scoping, /api/daily + /api/daily/save alias, LedgerEntryPayload, and cookie sync.",
         "Synced /login and /dashboard Cache-Control: no-store headers, added /dash redirect alias, and added godown/role/redirect to /api/login.",
         "Verified modular ui_login.py flow (lowercase import note, godown dropdown, SKJ brand mark kept for future company-name swap).",
-        "Added .mgr-admin-only RBAC rules and kept non-tiling background/mobile spacing in ui_theme.py.",
-        "Aligned ui_dashboard.py controls/tabs with mgr-admin-only and added Lock Day / Force Unlock buttons.",
-        "Aligned ui_dashboard_ops.py with 3-role gating, godown scoping, mandatory operator misc prompt, and logout cleanup.",
-        "Extended storage.py with Bokaro seed, row/doc misc persistence, and force_unlock/misc audit_logs metadata.",
+        "Updated ui_theme.py with .desk-grid, .ledger-filter.active, .print-modal, @media print, and .mgr-admin-only RBAC CSS.",
+        "Updated dashboard.py with All/Inward/Outward/Misc ledger sub-tabs, #printModal, and Export CSV/Excel/Print on Daily/Monthly/Yearly.",
+        "Updated ui_dashboard_ops.py with single-source-of-truth ledgerEntries, recomputeDailyFromLedger(), CSV + .xls (UTF-8 BOM) export, Print Preview, and lock/unlock/save handlers.",
+        "Extended storage.py with Bokaro seed, misc_qty/adjusted_closing, rows + ledger persistence, and ledger_count in audit_logs.",
         "Resolved Stock dhanbad duplicate folder / Termux storage permission mismatch and pushed project files to origin/main (4b61fea..dca4656) while keeping .env ignored via .gitignore.",
+        "Deployed FastAPI + MongoDB Atlas app to Render Free Tier (https://stockdesk-pgyu.onrender.com) using plain uvicorn; verified dashboard load (Dhanbad, ADMIN, 0 OPEN).",
+        "Cleaned GitHub main branch (ebfb806..5752e9f) via .gitignore and git rm --cached for __pycache__/*.pyc, pwd.py, and testrt.py while keeping .env untracked.",
     ],
     "pending_work": [
-        "Optional GitHub cleanup: remove scratch files (newfile.py, testrt.py, testtt.py, try.py, ttt.py, ww.py) via git rm --cached and push.",
-        "Pass misc=payload.misc inside main.py save_daily_stock() call and verify 423/403 response banner handling in DASHBOARD_SCRIPT.",
-        "Wire active JS click handlers for btnLockDay and btnForceUnlock in ui_dashboard_ops.py.",
+        "Functional persistence test: add Item Master item, Sync From Item Master, add IN/OUT ledger entries, Save Date, refresh, and verify MongoDB Atlas rows + ledger persistence.",
+        "Export & Print verification: check downloaded .xls column alignment in Excel/WPS and Print Preview -> window.print() output.",
+        "RBAC & reports test: verify operator/manager godown access, Lock Day / Force Unlock behavior, and Monthly/Yearly multi-day roll-up (including missing dates).",
         "Decide & wire login role UX: DB-locked only vs strict 403 role-mismatch vs 2-step post-password verified role preview.",
         "Add UI audit_logs viewer and manager/godown user seeding workflow.",
         "End-to-end smoke test (py_compile + TestClient + browser) for login, cookie auth, carry-forward, 423 locked save, and 403 guards.",
+        "Optional GitHub cleanup: remove remaining scratch files (newfile.py, testtt.py, try.py, ttt.py, ww.py) via git rm --cached and push.",
+        "Optional future refactor: split ui_dashboard_ops.py into ops_state.js, ops_daily.js, ops_reports.js, and ops_sync.js once flow is stable.",
+        "Deferred on stakeholder need: cron/keep-alive job and custom domain mapping.",
         "Future company-name branding swap (keep SKJ logo/mark) and optional dashboard slate-indigo backdrop polish.",
+        # Phase 2 / Stakeholder Enhancements
+        "Phase 2 (Item Master UX): Inline Add Unit during item creation (dropdown + custom input, normalized lowercase/trimmed, duplicate guard, unit lock/warning before altering historical entries).",
+        "Phase 2 (Paid Add-on): Append-only stock_movements collection with INWARD, OUTWARD, MISC_ADJ, RETURN, auto-unit on item select, live available stock hint, party/supplier/challan ref, reason/purpose, reversal/void, and 423 lock enforcement.",
+        "Phase 2 (Paid Add-on): Server-side auto roll-up aggregation from stock_movements into Daily Register, Monthly Report, and Yearly Report (idempotent updates + live Prev/Projected Closing preview).",
+        "Phase 2 (UI/UX): Keyboard-first ledger entry bar with Today's Per-Entry Log.",
+        "Phase 2 (Future Analytics / Intelligence): Cumulative current-stock snapshot across all items (godown-wise), supplier/party movement history, and reason/purpose frequency breakdown.",
     ],
     "canonical_contracts": {
         "env_vars": {
@@ -154,26 +169,46 @@ TRACKER: dict[str, Any] = {
             "opening",
             "inward",
             "outward",
+            "misc_qty",
+            "adjusted_closing",
             "sub_wt",
             "note",
             "misc",
         ],
+        "ledger_entry_keys": [
+            "id",
+            "time",
+            "name",
+            "type",
+            "qty",
+            "sub_wt",
+            "note",
+        ],
+        "movement_optional_keys": [
+            "party",
+            "reason",
+            "ref_no",
+            "movement_type",
+        ],
         "closing_formula": "round(opening + inward - outward, 3)",
+        "adjusted_formula": "round(closing + misc_qty, 3)",
     },
     "anti_mismatch_guidelines": [
         "1. Single URI source: MONGODB_URI sirf env/config se padho; auth.py, main.py, aur storage.py me alag-alag string ya hardcoded credentials mat rakho.",
-        "2. Exact exports: ui_login.py me login_html_str, ui_dashboard.py me stock_html_str, aur ui_dashboard_ops.py me DASHBOARD_SCRIPT export rakho.",
+        "2. Exact exports: ui_login.py me login_html_str, dashboard.py me stock_html_str, aur ui_dashboard_ops.py me DASHBOARD_SCRIPT export rakho.",
         "3. Auth name lock: Cookie, Bearer header, aur localStorage key teeno me 'stock_token' hi rakho (aur logout par stock_role/stock_godown bhi clear karo).",
-        "4. Field name lock: Frontend, FastAPI Pydantic model, aur MongoDB doc me 'sub_wt', 'opening', 'inward', 'outward', 'note', 'unit', 'misc' ke naam same rakho.",
+        "4. Field name lock: Frontend, FastAPI Pydantic model, aur MongoDB doc me 'sub_wt', 'opening', 'inward', 'outward', 'misc_qty', 'note', 'unit', 'misc' ke naam same rakho.",
         "5. Date & Godown format: Date hamesha 'YYYY-MM-DD' (ISO) aur godown trimmed string rakho taaki carry-forward query miss na ho.",
         "6. Server-side formula & RBAC: /api/daily aur /api/daily/save par backend closing recalculate kare; DB role is final authority; locked date bina force_unlock (admin) overwrite na ho.",
         "7. No silent drift: MongoDB connect na ho toh startup par clear error do; auto local fallback se data split mat karo.",
-        "8. Clean Python imports: Hamesha lowercase 'from ... import ...' rakho (Capital 'From' se SyntaxError aata hai).",
+        "8. Single-source ledger: Inward/Outward/Misc ledger sirf view filter hai; double-counting se bachne ke liye recomputeDailyFromLedger() ek hi pass mein chale.",
+        "9. Clean Python imports: Hamesha lowercase 'from ... import ...' rakho (Capital 'From' se SyntaxError aata hai).",
     ],
     "next_steps": [
         "tracker.py run karke ENV CROSS-CHECK me OK verify karo.",
-        "main.py mein misc=payload.misc pass karo + ui_dashboard_ops.py mein btnLockDay/btnForceUnlock handlers jodo.",
-        "Login role-preview (2-step post-password) wiring finalize karo, phir smoke test run karo.",
+        "Live URL par Item Master + Sync + IN/OUT Ledger + Save Date persistence test karo.",
+        "Export Excel (.xls) aur Print Preview -> Print check karo.",
+        "Phase 2 scope freeze karo: Inline Add Unit, stock_movements ledger (auto-unit + live stock hint), Daily -> Monthly -> Yearly roll-up, aur optional party/reason analytics.",
     ],
 }
 
@@ -251,11 +286,12 @@ def export_handoff_text() -> str:
     c = TRACKER["canonical_contracts"]
     db = TRACKER["database"]
     return (
-        f"Project: {TRACKER['project']} | Default Godown: {TRACKER['default_godown']} | "
+        f"Project: {TRACKER['project']} | Updated: {TRACKER['last_updated']} | "
+        f"Default Godown: {TRACKER['default_godown']} | Hosting: {TRACKER['hosting']['current']} | "
         f"DB: {db['provider']} ({db['cluster_name']} @ {db['cluster_host']}, fallback={db['local_fallback']})\n"
         f"Env: {c['env_vars']['mongodb_uri']}, {c['env_vars']['mongodb_db']}, {c['env_vars']['secret_key']}\n"
         f"Token/Cookie: {c['auth_cookie_and_token']} | UI exports: {', '.join(c['ui_exports'])}\n"
-        f"Row keys: {', '.join(c['stock_row_keys'])} | Formula: {c['closing_formula']}"
+        f"Row keys: {', '.join(c['stock_row_keys'])} | Formula: {c['closing_formula']} | Adj: {c['adjusted_formula']}"
     )
 
 
