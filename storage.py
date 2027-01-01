@@ -375,36 +375,97 @@ def _normalize_ledger(ledger: list[dict[str, Any]] | None) -> list[dict[str, Any
 
 
 def get_prev_closing_map(godown: str, date_str: str) -> dict[str, float]:
+    """
+    Cumulative closing balance per item for all dates strictly before date_str.
+    Uses running net sum (opening + inward - outward + misc_qty) on first
+    appearance and adds (inward - outward + misc_qty) for subsequent docs so
+    stock never resets across day/month/year boundaries or missing days.
+    """
     clean_g = (godown or DEFAULT_GODOWN).strip()
-    prev_doc = (
+    prior_docs = list(
         get_db()
         .daily_stock.find({"godown": clean_g, "date": {"$lt": date_str}}, {"_id": 0})
-        .sort("date", -1)
-        .limit(1)
+        .sort("date", ASCENDING)
     )
-    docs = list(prev_doc)
-    if not docs:
+    if not prior_docs:
         return {}
+
     closing_map: dict[str, float] = {}
-    for row in docs[0].get("rows", []):
-        key = _norm_item_name(row.get("name")).lower()
-        if key:
-            base_closing = _safe_float(row.get("closing", 0), 0.0)
-            adj = row.get("adjusted_closing")
-            if adj is not None:
-                closing_map[key] = _safe_float(adj, 0.0)
+    has_opening_seed: set[str] = set()
+
+    for doc in prior_docs:
+        for row in doc.get("rows", []):
+            key = _norm_item_name(row.get("name")).lower()
+            if not key:
+                continue
+            opening = _safe_float(row.get("opening", 0), 0.0)
+            inward = _safe_float(row.get("inward", 0), 0.0)
+            outward = _safe_float(row.get("outward", 0), 0.0)
+            misc_qty = _parse_misc_qty(row)
+
+            if key not in has_opening_seed:
+                closing_map[key] = round(opening + inward - outward + misc_qty, 3)
+                has_opening_seed.add(key)
             else:
-                closing_map[key] = round(base_closing + _parse_misc_qty(row), 3)
+                closing_map[key] = round(closing_map[key] + inward - outward + misc_qty, 3)
+
     return closing_map
 
 
 def get_daily_stock(godown: str, date_str: str) -> dict[str, Any]:
     clean_g = (godown or DEFAULT_GODOWN).strip()
+    prev_map = get_prev_closing_map(clean_g, date_str)
     doc = get_db().daily_stock.find_one({"godown": clean_g, "date": date_str}, {"_id": 0})
     if doc:
         doc.setdefault("ledger", [])
+        rows = []
+        seen_keys: set[str] = set()
+        for row in doc.get("rows", []):
+            key = _norm_item_name(row.get("name")).lower()
+            if not key:
+                continue
+            seen_keys.add(key)
+            opening = prev_map.get(key, _safe_float(row.get("opening", 0), 0.0))
+            inward = _safe_float(row.get("inward", 0), 0.0)
+            outward = _safe_float(row.get("outward", 0), 0.0)
+            misc_qty = _parse_misc_qty(row)
+            closing = round(opening + inward - outward, 3)
+            adjusted_closing = round(closing + misc_qty, 3)
+            rows.append(
+                {
+                    **row,
+                    "opening": opening,
+                    "inward": inward,
+                    "outward": outward,
+                    "closing": closing,
+                    "misc_qty": misc_qty,
+                    "adjusted_closing": adjusted_closing,
+                }
+            )
+        for item in list_master_items(clean_g):
+            name = item["name"]
+            key = name.lower()
+            if key in seen_keys:
+                continue
+            opening = prev_map.get(key, 0.0)
+            rows.append(
+                {
+                    "name": name,
+                    "unit": item.get("unit", "pcs"),
+                    "opening": opening,
+                    "inward": 0.0,
+                    "outward": 0.0,
+                    "closing": opening,
+                    "misc_qty": 0.0,
+                    "adjusted_closing": opening,
+                    "sub_wt": item.get("sub_wt", 0.0),
+                    "note": item.get("note", ""),
+                    "misc": "",
+                }
+            )
+        doc["rows"] = rows
         return doc
-    prev_map = get_prev_closing_map(clean_g, date_str)
+
     master_items = list_master_items(clean_g)
     rows = []
     for item in master_items:
