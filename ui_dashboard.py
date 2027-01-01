@@ -18,24 +18,39 @@ stock_html_str = f"""<!DOCTYPE html>
     <div class="err-banner" id="statusBanner">JS booting...</div>
 
     <div class="topbar">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <h2 style="margin:0;">SKJ StockDesk</h2>
-        <span class="role-badge" id="userBadge">User: -</span>
-        <span class="role-badge" id="roleBadge">Role: OPERATOR</span>
+      <div class="topbar-head">
+        <div class="topbar-brand">
+          <h2 style="margin:0;">SKJ StockDesk</h2>
+          <span class="role-badge" id="userBadge">User: -</span>
+          <span class="role-badge" id="roleBadge">Role: OPERATOR</span>
+        </div>
+
+        <div class="topbar-utility">
+          <button type="button" class="secondary" id="btnThemeToggle" title="Switch theme">Dark Theme</button>
+          <span class="topbar-sep" aria-hidden="true"></span>
+          <button type="button" class="danger" id="btnLogout">Logout</button>
+        </div>
       </div>
-      <div class="controls">
-        <label>Godown: <select id="godownSelect"></select></label>
-        <label>Date: <input type="date" id="stockDate" /></label>
-        <input type="text" id="searchBox" placeholder="Search item..." />
-        <button type="button" class="warn" id="btnCarry">Carry Prev Closing</button>
-        <button type="button" class="secondary" id="btnExportDaily">Export CSV</button>
-        <button type="button" class="secondary" id="btnExportExcel">Export Excel</button>
-        <button type="button" class="secondary" id="btnPrintDaily">Print Preview</button>
-        <button type="button" id="btnSaveDate">Save Date</button>
-        <button type="button" class="secondary mgr-admin-only" id="btnLockDay">Lock Day</button>
-        <button type="button" class="danger admin-only" id="btnForceUnlock">Force Unlock</button>
-        <button type="button" class="secondary" id="btnThemeToggle">Dark Theme</button>
-        <button type="button" class="secondary" id="btnLogout">Logout</button>
+
+      <div class="topbar-actions">
+        <div class="ctrl-group controls">
+          <label>Godown: <select id="godownSelect"></select></label>
+          <label>Date: <input type="date" id="stockDate" /></label>
+          <input type="text" id="searchBox" placeholder="Search item..." />
+        </div>
+
+        <div class="ctrl-group controls">
+          <button type="button" class="warn" id="btnCarry">Carry Prev Closing</button>
+          <button type="button" id="btnSaveDate">Save Date</button>
+          <button type="button" class="secondary mgr-admin-only" id="btnLockDay">Lock Day</button>
+          <button type="button" class="danger admin-only" id="btnForceUnlock">Force Unlock</button>
+        </div>
+
+        <div class="ctrl-group controls">
+          <button type="button" class="secondary" id="btnExportDaily">Export CSV</button>
+          <button type="button" class="secondary" id="btnExportExcel">Export Excel</button>
+          <button type="button" class="secondary" id="btnPrintDaily">Print Preview</button>
+        </div>
       </div>
     </div>
 
@@ -52,13 +67,13 @@ stock_html_str = f"""<!DOCTYPE html>
     <div class="summary" id="kpiRow"></div>
 
     <div class="panel active" id="panel-dashboard">
-      <div class="chart-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));margin-bottom:12px;">
+      <div class="chart-grid">
         <div class="chart-card">
           <div class="aside-head">
             <strong>IN / OUT Flow (Today)</strong>
             <span class="hint">Live</span>
           </div>
-          <div style="position:relative;height:210px;width:100%;">
+          <div style="position:relative;height:215px;width:100%;">
             <canvas id="dashFlowChart"></canvas>
           </div>
         </div>
@@ -67,20 +82,13 @@ stock_html_str = f"""<!DOCTYPE html>
             <strong>Top Stock Volume</strong>
             <span class="hint">Adjusted</span>
           </div>
-          <div style="position:relative;height:210px;width:100%;">
+          <div style="position:relative;height:215px;width:100%;">
             <canvas id="dashVolumeChart"></canvas>
           </div>
         </div>
       </div>
 
-      <div class="chart-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));margin-bottom:12px;">
-        <div class="chart-card">
-          <div class="aside-head">
-            <strong>Top Stock Snapshot</strong>
-            <span class="hint" id="dashTopCount">0 items</span>
-          </div>
-          <div class="avail-list" id="dashTopStockList"></div>
-        </div>
+      <div class="chart-grid">
         <div class="chart-card">
           <div class="aside-head">
             <strong>Low &amp; Out-of-Stock Alerts</strong>
@@ -88,9 +96,16 @@ stock_html_str = f"""<!DOCTYPE html>
           </div>
           <div class="avail-list" id="dashLowStockList"></div>
         </div>
+        <div class="chart-card">
+          <div class="aside-head">
+            <strong>Top Stock Snapshot</strong>
+            <span class="hint" id="dashTopCount">0 items</span>
+          </div>
+          <div class="avail-list" id="dashTopStockList"></div>
+        </div>
       </div>
 
-      <div class="chart-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));">
+      <div class="chart-grid">
         <div class="chart-card">
           <div class="aside-head">
             <strong>Recent Entries (Today)</strong>
@@ -113,7 +128,7 @@ stock_html_str = f"""<!DOCTYPE html>
         </div>
 
         <div class="chart-card">
-          <strong style="display:block;margin-bottom:8px;">Quick Entry</strong>
+          <strong style="display:block;margin-bottom:4px;">Quick Entry</strong>
           <div class="entry-row">
             <select id="dashQuickItem" style="flex:1;min-width:150px;"></select>
             <select id="dashQuickType" style="width:108px;">
