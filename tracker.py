@@ -20,8 +20,8 @@ URI_TEMPLATE = (
 
 TRACKER: dict[str, Any] = {
     "project": "SKJ StockDesk",
-    "last_updated": "2026-12-31",
-    "latest_commit": "1116104",
+    "last_updated": "2027-01-01",
+    "latest_commit": "ed7ce82",
     "environment": "Android / Pydroid 3 + Termux (no laptop, mobile-first workflow)",
     "default_godown": "Dhanbad",
     "future_godowns": ["Guwahati", "Bokaro"],
@@ -68,8 +68,8 @@ TRACKER: dict[str, Any] = {
     },
     "files": {
         "main.py": (
-            "synced_2026_12_31_1116104 (3-tier RBAC, /api/daily + /api/daily/save alias, "
-            "/api/party-ledger, /api/recons + approve/reject + 423 lock guard)"
+            "synced_2027_01_01_4a4b5eb (3-tier RBAC, /api/daily + /api/daily/save alias, "
+            "/api/stock-on-date, stock_insights enrichment, /api/party-ledger, /api/recons + 423 lock guard)"
         ),
         "auth.py": (
             "patched_contract (role normalization, get_user_godowns(), "
@@ -86,20 +86,20 @@ TRACKER: dict[str, Any] = {
             "multi-godown select, stock_token/stock_godown/stock_role storage)"
         ),
         "ui_dashboard.py": (
-            "synced_2026_12_31_1116104 (Physical Tally tab data-tab='recon', #panel-recon, "
-            "#reconBody, #reconQueue, #btnReconSavePending, #reconStatusFilter, #printModal)"
+            "synced_2027_01_01_4a4b5eb (Available Stock sidebar date-lookup controls "
+            "#availLookupDate, #btnAvailLookup, #btnAvailReset, #availLookupStatus + Physical Tally)"
         ),
         "ui_dashboard_ops.py": (
-            "synced_2026_12_31_1116104 (single-source ledgerEntries, Party Ledger, "
-            "Physical Tally draft/pending table, admin approve/reject + 423 force_unlock flow)"
+            "synced_2027_01_01_ed7ce82 (stockInsightsMap, runStockDateLookup, "
+            "Cur/Date/Last available stock cards, Party Ledger, Physical Tally + 423 flow)"
         ),
         "ui_pages.py": "legacy_reference (split into ui_login.py, ui_dashboard.py, ui_dashboard_ops.py)",
         "storage.py": (
-            "synced_2026_12_31_1116104 (physical_recons CRUD, misc_adjust vs flag_only, "
-            "idempotent MISC approval with PHY-REC note, rows + ledger persistence)"
+            "synced_2027_01_01_77b86b5_4a4b5eb (cumulative carry-forward with has_opening_seed, "
+            "get_item_stock_insights, get_stock_on_date, physical_recons CRUD)"
         ),
         ".gitignore": "updated_2026_12_30 (ignores __pycache__/, *.pyc, .env, pwd.py, testrt.py)",
-        "tracker.py": "updated_2026_12_31_1116104 (physical_recons 1116104 synced, polish/smoke queued)",
+        "tracker.py": "updated_2027_01_01_ed7ce82 (cumulative storage + Available Stock lookup synced)",
     },
     "completed_work": [
         "Confirmed .env exists at /storage/emulated/0/Stock dhanbad/.env (Pydroid 3 file picker hides dotfiles).",
@@ -122,8 +122,12 @@ TRACKER: dict[str, Any] = {
         "Added STOCKDESK_SUPPORT_EMAIL and STOCKDESK_SUPPORT_WHATSAPP to .env and pushed login/theme update to origin/main (commit a5974ca).",
         "Implemented and pushed Party/Bill-wise Ledger search (Day, Custom Period, Overall scopes, case-insensitive note match, item-wise breakdown, IN/OUT/MISC/Net totals, /api/party-ledger) across storage.py, main.py, ui_dashboard.py, and ui_dashboard_ops.py (commit fe1e075).",
         "Implemented and pushed Physical Stock vs Web Report pending/draft approval workflow (storage.py physical_recons + idempotent MISC approval + flag_only, main.py /api/recons + approve/reject + 423 lock guard, ui_dashboard.py Physical Tally tab, ui_dashboard_ops.py queue UI) in commit 1116104.",
+        "Verified repo path /storage/emulated/0/Stock dhanbad_pydroid and pushed cumulative carry-forward (has_opening_seed) in storage.py to origin/main (commit 77b86b5).",
+        "Added get_item_stock_insights(), get_stock_on_date(), /api/stock-on-date, and Available Stock left-panel date lookup controls across storage.py, main.py, and ui_dashboard.py (commit 4a4b5eb).",
+        "Wired stockInsightsMap, runStockDateLookup(), and Cur/Date/Last stock rendering in ui_dashboard_ops.py and pushed to origin/main (commit ed7ce82).",
     ],
     "pending_work": [
+        "Verify live Render redeploy of 77b86b5..ed7ce82 and test /dashboard Available Stock Cur / Date / Last rendering + /api/stock-on-date lookup + Reset.",
         "Physical Tally UI polish (explicit Godown + Date badge inside #panel-recon top bar so reconciliation date is always clear while scrolling/approving).",
         "Physical Tally approve safety check: re-verify latest web_closing snapshot before posting MISC and surface flagged_count / misc_posted_count summary in queue cards.",
         "Physical Tally live smoke test: save pending draft with variance, test flag_only vs misc_adjust, approve as admin, confirm idempotent replay, and verify 423 locked-day force_unlock.",
@@ -181,6 +185,7 @@ TRACKER: dict[str, Any] = {
             "GET /api/master",
             "POST /api/master",
             "GET /api/daily",
+            "GET /api/stock-on-date",
             "POST /api/daily",
             "POST /api/daily/save",
             "GET /api/party-ledger",
@@ -198,6 +203,9 @@ TRACKER: dict[str, Any] = {
             "outward",
             "misc_qty",
             "adjusted_closing",
+            "selected_date_stock",
+            "current_stock",
+            "last_entry",
             "sub_wt",
             "note",
             "misc",
@@ -234,6 +242,7 @@ TRACKER: dict[str, Any] = {
     ],
     "next_steps": [
         "tracker.py run karke ENV CROSS-CHECK me OK verify karo.",
+        "Render redeploy ke baad /dashboard pe Available Stock Cur/Date/Last + /api/stock-on-date lookup test karo.",
         "Physical Tally smoke test karo (pending draft, flag_only vs misc_adjust, admin approve, 423 lock check).",
         "#panel-recon ke top pe Godown + Date badge aur approve summary polish add karo.",
         "Export Excel (.xls) aur Print Preview -> Print check karo.",
