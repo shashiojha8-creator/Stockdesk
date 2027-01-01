@@ -262,6 +262,44 @@ DASHBOARD_SCRIPT = """
         });
       }
 
+      // --- Cumulative / Running Helpers ---
+      function getCumulativeBeforeDate(godownName, targetDate) {
+        var dates = listDates(godownName).filter(function(d) { return d < targetDate; });
+        var map = {};
+        dates.forEach(function(d) {
+          var rows = [];
+          try { rows = JSON.parse(getS(dayKey(godownName, d))) || []; } catch (e) {}
+          rows.forEach(function(r) {
+            var k = itemKey(r.name);
+            if (!k) return;
+            if (!map[k]) map[k] = { name: r.name, unit: r.unit || "pcs", qty: 0 };
+            map[k].qty = Number((map[k].qty + (Number(r.inward || 0) - Number(r.outward || 0) + parseMiscNum(r))).toFixed(3));
+          });
+        });
+        return map;
+      }
+
+      function applyCarryFromRows(prevRows, prevDateLabel) {
+        var map = {};
+        (prevRows || []).forEach(function(r) { map[itemKey(r.name)] = r; });
+        var prevCum = getCumulativeBeforeDate(activeGodown, dateInput.value);
+        dailyRows = dailyRows.map(function(r) {
+          var k = itemKey(r.name);
+          var p = map[k];
+          var carryVal = 0;
+          if (p) {
+            carryVal = calcAdjusted(p);
+          } else if (prevCum[k]) {
+            carryVal = prevCum[k].qty;
+          }
+          return Object.assign({}, r, { opening: Number(carryVal.toFixed(3)) });
+        });
+        recomputeDailyFromLedger();
+        setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
+        renderDaily();
+        setStatus("Carried closing from " + prevDateLabel, false);
+      }
+
       function renderKPIs() {
         var inSum = 0, outSum = 0, miscSum = 0, neg = 0, low = 0;
         dailyRows.forEach(function(r) {
@@ -883,9 +921,7 @@ DASHBOARD_SCRIPT = """
         (rowsList || []).forEach(function(r) {
           var k = itemKey(r.name);
           if (!k) return;
-          var closing = calcClosing(r);
           var miscVal = parseMiscNum(r);
-          var adj = calcAdjusted(r);
           if (!map[k]) {
             map[k] = {
               godown: godownName,
@@ -896,17 +932,17 @@ DASHBOARD_SCRIPT = """
               outward: 0,
               sub_wt: 0,
               misc_sum: 0,
-              closing: closing,
-              adjusted: adj,
+              closing: 0,
+              adjusted: 0,
               days: 0
             };
           }
-          map[k].inward += Number(r.inward || 0);
-          map[k].outward += Number(r.outward || 0);
-          map[k].sub_wt += Number(r.sub_wt || 0);
+          map[k].inward = Number((map[k].inward + Number(r.inward || 0)).toFixed(3));
+          map[k].outward = Number((map[k].outward + Number(r.outward || 0)).toFixed(3));
+          map[k].sub_wt = Number((map[k].sub_wt + Number(r.sub_wt || 0)).toFixed(3));
           map[k].misc_sum = Number((map[k].misc_sum + miscVal).toFixed(3));
-          map[k].closing = closing;
-          map[k].adjusted = adj;
+          map[k].closing = Number((map[k].opening + map[k].inward - map[k].outward).toFixed(3));
+          map[k].adjusted = Number((map[k].closing + map[k].misc_sum).toFixed(3));
           map[k].days += 1;
         });
         return Object.keys(map).map(function(k) { return map[k]; });
@@ -989,8 +1025,9 @@ DASHBOARD_SCRIPT = """
           })
           .then(function(payload) {
             if (!payload || !Array.isArray(payload.records)) return;
+            var sorted = payload.records.slice().sort(function(a, b) { return String(a.date || "").localeCompare(String(b.date || "")); });
             var flatRows = [];
-            payload.records.forEach(function(doc) {
+            sorted.forEach(function(doc) {
               var dStr = String(doc.date || "");
               var rows = Array.isArray(doc.rows) ? doc.rows : [];
               if (dStr) setS(dayKey(activeGodown, dStr), JSON.stringify(rows));
@@ -1240,7 +1277,8 @@ DASHBOARD_SCRIPT = """
               });
               setS(dayKey(targetGodown, targetDate), JSON.stringify(dailyRows));
             } else if (masterItems.length) {
-              dailyRows = buildFromMaster([]);
+              var prev = prevDay(targetGodown, targetDate);
+              dailyRows = buildFromMaster(prev ? prev.rows : []);
             }
             if (Array.isArray(doc.ledger)) {
               ledgerEntries = doc.ledger;
@@ -1509,18 +1547,30 @@ DASHBOARD_SCRIPT = """
       });
 
       document.getElementById("btnCarry").addEventListener("click", function() {
-        var prev = prevDay(activeGodown, dateInput.value);
-        if (!prev || !prev.rows.length) { setStatus("Pichle saved din ka data nahi mila", true); return; }
-        var map = {};
-        prev.rows.forEach(function(r) { map[itemKey(r.name)] = r; });
-        dailyRows = dailyRows.map(function(r) {
-          var p = map[itemKey(r.name)];
-          return p ? Object.assign({}, r, { opening: calcAdjusted(p) }) : r;
-        });
-        recomputeDailyFromLedger();
-        setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
-        renderDaily();
-        setStatus("Carried closing from " + prev.date, false);
+        var targetDate = dateInput.value;
+        var prev = prevDay(activeGodown, targetDate);
+        if (prev && prev.rows && prev.rows.length) {
+          applyCarryFromRows(prev.rows, prev.date);
+          return;
+        }
+        var url = "/api/reports?mode=period&from=1900-01-01&to=" + encodeURIComponent(targetDate) + "&godown=" + encodeURIComponent(activeGodown);
+        fetch(url, { credentials: "same-origin", headers: authHeaders() })
+          .then(function(res) { return res.ok ? res.json() : null; })
+          .then(function(payload) {
+            var recs = (payload && Array.isArray(payload.records)) ? payload.records.filter(function(d) { return String(d.date || "") < targetDate; }) : [];
+            if (!recs.length) {
+              setStatus("Pichle saved din ka data nahi mila", true);
+              return;
+            }
+            recs.sort(function(a, b) { return String(a.date || "").localeCompare(String(b.date || "")); });
+            var lastDoc = recs[recs.length - 1];
+            var lastRows = Array.isArray(lastDoc.rows) ? lastDoc.rows : [];
+            if (lastDoc.date) setS(dayKey(activeGodown, String(lastDoc.date)), JSON.stringify(lastRows));
+            applyCarryFromRows(lastRows, String(lastDoc.date || "server"));
+          })
+          .catch(function() {
+            setStatus("Pichle saved din ka data nahi mila", true);
+          });
       });
 
       document.getElementById("btnSaveDate").addEventListener("click", function() {
