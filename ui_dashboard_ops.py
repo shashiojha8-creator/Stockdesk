@@ -32,14 +32,19 @@ DASHBOARD_SCRIPT = """
 
       var THEME_KEY = "skj_dash_theme_v1";
       var btnTheme = document.getElementById("btnThemeToggle");
+      var dashboardReady = false;
       function applyTheme(nextTheme) {
         var t = nextTheme === "dark" ? "dark" : "light";
         document.body.setAttribute("data-theme", t);
         setS(THEME_KEY, t);
         if (btnTheme) btnTheme.textContent = t === "dark" ? "Light Theme" : "Dark Theme";
+        if (dashboardReady && typeof renderOverviewDashboard === "function") {
+          renderOverviewDashboard();
+        }
       }
-      applyTheme(getS(THEME_KEY) || "light");
+      document.body.setAttribute("data-theme", (getS(THEME_KEY) === "dark") ? "dark" : "light");
       if (btnTheme) {
+        btnTheme.textContent = (document.body.getAttribute("data-theme") === "dark") ? "Light Theme" : "Dark Theme";
         btnTheme.addEventListener("click", function() {
           var cur = document.body.getAttribute("data-theme") || "light";
           applyTheme(cur === "dark" ? "light" : "dark");
@@ -144,7 +149,7 @@ DASHBOARD_SCRIPT = """
       renderGodownOptions();
 
       var today = new Date().toISOString().slice(0, 10);
-      dateInput.value = today;
+      if (dateInput) dateInput.value = today;
       if (monthPicker) monthPicker.value = today.slice(0, 7);
       if (yearPicker) yearPicker.value = today.slice(0, 4);
       if (periodFromInput && !periodFromInput.value) periodFromInput.value = today.slice(0, 8) + "01";
@@ -152,6 +157,32 @@ DASHBOARD_SCRIPT = """
 
       function isReportMode(mode) {
         return mode === "monthly" || mode === "yearly" || mode === "period";
+      }
+
+      function activateTab(mode) {
+        if (!mode) return;
+        if (isReportMode(mode) && role === "operator") {
+          setStatus("403: Reports sirf Admin / Manager ke liye hain", true);
+          return;
+        }
+        document.querySelectorAll(".tab").forEach(function(b) {
+          var isMatch = b.getAttribute("data-tab") === mode;
+          b.className = "secondary tab" + (isMatch ? " active" : "");
+        });
+        document.querySelectorAll(".panel").forEach(function(p) {
+          p.className = "panel" + (p.id === "panel-" + mode ? " active" : "");
+        });
+        if (mode === "dashboard") renderOverviewDashboard();
+        if (mode === "master") refreshMasterFromServer(activeGodown);
+        if (mode === "monthly") renderReport("monthly");
+        if (mode === "yearly") renderReport("yearly");
+        if (mode === "period") renderReport("period");
+        if (mode === "recon") {
+          initReconDraftFromDaily();
+          renderReconTable();
+          refreshReconsFromServer();
+        }
+        setStatus("Ready (" + activeGodown + " | " + mode + ")", false);
       }
 
       function getMinStock(name, rowObj) {
@@ -212,9 +243,11 @@ DASHBOARD_SCRIPT = """
         if (raw) {
           try {
             var rows = JSON.parse(raw) || [];
-            return rows.map(function(r) {
-              return Object.assign({ misc_qty: parseMiscNum(r), misc: r.misc || "" }, r);
-            });
+            if (Array.isArray(rows)) {
+              return rows.map(function(r) {
+                return Object.assign({ misc_qty: parseMiscNum(r), misc: r.misc || "" }, r);
+              });
+            }
           } catch (e) {}
         }
         var p = prevDay(g, target);
@@ -227,15 +260,16 @@ DASHBOARD_SCRIPT = """
         } catch (e) { return []; }
       }
       function saveLedger(g, d, arr) {
-        setS(ledgerKey(g, d), JSON.stringify(arr || []));
+        setS(ledgerKey(g, d), JSON.stringify(Array.isArray(arr) ? arr : []));
       }
 
-      var dailyRows = loadDay(activeGodown, dateInput.value);
-      var ledgerEntries = loadLedger(activeGodown, dateInput.value);
-      var ledgerFilter = "ALL"; // ALL | IN | OUT | MISC
+      var dailyRows = loadDay(activeGodown, dateInput ? dateInput.value : today);
+      var ledgerEntries = loadLedger(activeGodown, dateInput ? dateInput.value : today);
+      var ledgerFilter = "ALL";
       var stockInsightsMap = {};
       var lookupDateValue = "";
       var lookupRowsByKey = {};
+      var dashCharts = {};
 
       function formatLastEntryText(rowObj, itemName, fallbackDate) {
         var le = rowObj && rowObj.last_entry;
@@ -249,8 +283,8 @@ DASHBOARD_SCRIPT = """
         var entries = Array.isArray(ledgerEntries) ? ledgerEntries : [];
         for (var i = entries.length - 1; i >= 0; i--) {
           var e = entries[i];
-          if (itemKey(e.name) === k) {
-            var edt = e.date || fallbackDate || dateInput.value || "-";
+          if (e && itemKey(e.name) === k) {
+            var edt = e.date || fallbackDate || (dateInput ? dateInput.value : "-") || "-";
             var etm = e.time ? (" " + e.time) : "";
             var etp = e.type ? (" " + e.type) : "";
             return "Last: " + edt + etm + etp;
@@ -261,8 +295,8 @@ DASHBOARD_SCRIPT = """
 
       function recomputeDailyFromLedger() {
         var byName = {};
-        ledgerEntries.forEach(function(e) {
-          var k = itemKey(e.name);
+        (Array.isArray(ledgerEntries) ? ledgerEntries : []).forEach(function(e) {
+          var k = itemKey(e && e.name);
           if (!k) return;
           if (!byName[k]) byName[k] = { inward: 0, outward: 0, misc_qty: 0, sub_wt: 0, notes: [] };
           var qty = Number(e.qty || 0);
@@ -273,7 +307,7 @@ DASHBOARD_SCRIPT = """
           byName[k].sub_wt += wt;
           if (e.note) byName[k].notes.push(e.note);
         });
-        dailyRows = dailyRows.map(function(r) {
+        dailyRows = (Array.isArray(dailyRows) ? dailyRows : []).map(function(r) {
           var k = itemKey(r.name);
           var agg = byName[k];
           if (!agg) return Object.assign({}, r, { inward: 0, outward: 0, misc_qty: 0, sub_wt: 0 });
@@ -287,14 +321,13 @@ DASHBOARD_SCRIPT = """
         });
       }
 
-      // --- Cumulative / Running Helpers ---
       function getCumulativeBeforeDate(godownName, targetDate) {
         var dates = listDates(godownName).filter(function(d) { return d < targetDate; });
         var map = {};
         dates.forEach(function(d) {
           var rows = [];
           try { rows = JSON.parse(getS(dayKey(godownName, d))) || []; } catch (e) {}
-          rows.forEach(function(r) {
+          (Array.isArray(rows) ? rows : []).forEach(function(r) {
             var k = itemKey(r.name);
             if (!k) return;
             if (!map[k]) map[k] = { name: r.name, unit: r.unit || "pcs", qty: 0 };
@@ -325,9 +358,175 @@ DASHBOARD_SCRIPT = """
         setStatus("Carried closing from " + prevDateLabel, false);
       }
 
+      function getSnapshotRows() {
+        if (Array.isArray(dailyRows) && dailyRows.length) return dailyRows;
+        return (Array.isArray(masterItems) ? masterItems : []).map(function(m) {
+          return {
+            name: m.name,
+            unit: m.unit || "pcs",
+            min_stock: (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK,
+            opening: 0, inward: 0, outward: 0, misc_qty: 0, sub_wt: 0, note: m.note || ""
+          };
+        });
+      }
+
+      function renderOverviewCharts(snapRows) {
+        try {
+          if (!window.Chart) return;
+          var safeRows = Array.isArray(snapRows) ? snapRows : [];
+          var safeLedger = Array.isArray(ledgerEntries) ? ledgerEntries : [];
+          var isDark = document.body.getAttribute("data-theme") === "dark";
+          var tickColor = isDark ? "#94a3b8" : "#475569";
+          var gridColor = isDark ? "rgba(148,163,184,0.14)" : "rgba(15,23,42,0.08)";
+
+          var flowCanvas = document.getElementById("dashFlowChart");
+          if (flowCanvas && typeof flowCanvas.getContext === "function") {
+            var recentSlice = safeLedger.slice(-10);
+            var labels = recentSlice.length
+              ? recentSlice.map(function(e) { return (e.time || "") + " " + String(e.name || "").slice(0, 10); })
+              : safeRows.slice(0, 6).map(function(r) { return String(r.name || ""); });
+            var inSeries = recentSlice.length
+              ? recentSlice.map(function(e) { return e.type === "IN" ? Number(e.qty || 0) : 0; })
+              : safeRows.slice(0, 6).map(function(r) { return Number(r.inward || 0); });
+            var outSeries = recentSlice.length
+              ? recentSlice.map(function(e) { return e.type === "OUT" ? Number(e.qty || 0) : 0; })
+              : safeRows.slice(0, 6).map(function(r) { return Number(r.outward || 0); });
+
+            if (dashCharts.flow && typeof dashCharts.flow.destroy === "function") {
+              dashCharts.flow.destroy();
+            }
+            dashCharts.flow = new window.Chart(flowCanvas.getContext("2d"), {
+              type: "line",
+              data: {
+                labels: labels.length ? labels : ["-"],
+                datasets: [
+                  { label: "IN (+)", data: inSeries.length ? inSeries : [0], borderColor: "#38bdf8", backgroundColor: "rgba(56,189,248,0.16)", tension: 0.35, fill: true },
+                  { label: "OUT (-)", data: outSeries.length ? outSeries : [0], borderColor: "#f97316", backgroundColor: "rgba(249,115,22,0.14)", tension: 0.35, fill: true }
+                ]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                plugins: { legend: { labels: { color: tickColor } } },
+                scales: {
+                  x: { ticks: { color: tickColor }, grid: { color: gridColor } },
+                  y: { ticks: { color: tickColor }, grid: { color: gridColor } }
+                }
+              }
+            });
+          }
+
+          var volCanvas = document.getElementById("dashVolumeChart");
+          if (volCanvas && typeof volCanvas.getContext === "function") {
+            var sorted = safeRows.slice().sort(function(a, b) { return calcAdjusted(b) - calcAdjusted(a); }).slice(0, 6);
+            if (dashCharts.volume && typeof dashCharts.volume.destroy === "function") {
+              dashCharts.volume.destroy();
+            }
+            var vLabels = sorted.map(function(r) { return String(r.name || ""); });
+            var vData = sorted.map(function(r) { return calcAdjusted(r); });
+            dashCharts.volume = new window.Chart(volCanvas.getContext("2d"), {
+              type: "bar",
+              data: {
+                labels: vLabels.length ? vLabels : ["-"],
+                datasets: [{
+                  label: "Stock",
+                  data: vData.length ? vData : [0],
+                  backgroundColor: isDark ? "rgba(59,130,246,0.75)" : "rgba(37,99,235,0.75)",
+                  borderRadius: 6
+                }]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                  x: { ticks: { color: tickColor }, grid: { display: false } },
+                  y: { ticks: { color: tickColor }, grid: { color: gridColor } }
+                }
+              }
+            });
+          }
+        } catch (err) {
+          setStatus("Chart skipped: " + (err && err.message ? err.message : err), false);
+        }
+      }
+
+      function renderOverviewDashboard() {
+        var rows = getSnapshotRows();
+        var topList = document.getElementById("dashTopStockList");
+        var topCount = document.getElementById("dashTopCount");
+        var lowList = document.getElementById("dashLowStockList");
+        var alertCount = document.getElementById("dashAlertCount");
+        var recentBody = document.getElementById("dashRecentBody");
+
+        var sorted = rows.slice().sort(function(a, b) { return calcAdjusted(b) - calcAdjusted(a); });
+        var topRows = sorted.slice(0, 5);
+        if (topCount) topCount.textContent = topRows.length + " items";
+        if (topList) {
+          if (!topRows.length) {
+            topList.innerHTML = '<div class="hint">No stock items available yet.</div>';
+          } else {
+            topList.innerHTML = topRows.map(function(r) {
+              var qty = calcAdjusted(r);
+              var cls = stockStatusClass(qty, r.name, r);
+              return '<div class="avail-item ' + cls + '" data-name="' + escHtml(r.name) + '">' +
+                '<div><span class="st-dot ' + cls + '"></span><strong>' + escHtml(r.name) + '</strong> <small style="color:var(--muted);">(' + escHtml(r.unit || "pcs") + ')</small></div>' +
+                '<strong class="st-qty ' + cls + '">' + qty.toFixed(2) + '</strong>' +
+              '</div>';
+            }).join("");
+          }
+        }
+
+        var alerts = rows.filter(function(r) {
+          var q = calcAdjusted(r);
+          return q <= getMinStock(r.name, r);
+        });
+        if (alertCount) alertCount.textContent = alerts.length + " alerts";
+        if (lowList) {
+          if (!alerts.length) {
+            lowList.innerHTML = '<div class="hint">All items are above minimum stock.</div>';
+          } else {
+            lowList.innerHTML = alerts.slice(0, 6).map(function(r) {
+              var qty = calcAdjusted(r);
+              var minS = getMinStock(r.name, r);
+              var cls = stockStatusClass(qty, r.name, r);
+              var tag = qty <= 0 ? "OUT" : "LOW";
+              return '<div class="avail-item ' + cls + '" data-name="' + escHtml(r.name) + '">' +
+                '<div><span class="st-dot ' + cls + '"></span><strong>' + escHtml(r.name) + '</strong> <small style="color:var(--muted);">Min: ' + minS + '</small></div>' +
+                '<strong class="st-qty ' + cls + '">' + tag + ' ' + qty.toFixed(2) + '</strong>' +
+              '</div>';
+            }).join("");
+          }
+        }
+
+        if (recentBody) {
+          var safeLedger = Array.isArray(ledgerEntries) ? ledgerEntries : [];
+          var recent = safeLedger.slice(-6).reverse();
+          if (!recent.length) {
+            recentBody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);">Aaj ki koi entry nahi hai.</td></tr>';
+          } else {
+            recentBody.innerHTML = recent.map(function(e) {
+              return '<tr>' +
+                '<td>' + escHtml(e.time || "-") + '</td>' +
+                '<td>' + escHtml(e.name || "") + '</td>' +
+                '<td>' + escHtml(e.type || "") + '</td>' +
+                '<td class="num">' + Number(e.qty || 0).toFixed(2) + '</td>' +
+                '<td>' + escHtml(e.note || "") + '</td>' +
+              '</tr>';
+            }).join("");
+          }
+        }
+
+        renderOverviewCharts(rows);
+      }
+
       function renderKPIs() {
+        var kpiRow = document.getElementById("kpiRow");
+        if (!kpiRow) return;
         var inSum = 0, outSum = 0, miscSum = 0, neg = 0, low = 0;
-        dailyRows.forEach(function(r) {
+        (Array.isArray(dailyRows) ? dailyRows : []).forEach(function(r) {
           inSum += Number(r.inward || 0);
           outSum += Number(r.outward || 0);
           miscSum += parseMiscNum(r);
@@ -335,10 +534,11 @@ DASHBOARD_SCRIPT = """
           if (adj <= 0) neg++;
           else if (adj <= getMinStock(r.name, r)) low++;
         });
-        var lockTag = isDayLocked(activeGodown, dateInput.value) ? "LOCKED" : "OPEN";
+        var dVal = dateInput ? dateInput.value : today;
+        var lockTag = isDayLocked(activeGodown, dVal) ? "LOCKED" : "OPEN";
         var miscSign = miscSum > 0 ? "+" : "";
-        var masterCount = masterItems.length || dailyRows.length;
-        document.getElementById("kpiRow").innerHTML =
+        var masterCount = (Array.isArray(masterItems) ? masterItems.length : 0) || (Array.isArray(dailyRows) ? dailyRows.length : 0);
+        kpiRow.innerHTML =
           '<div class="kpi"><small>Godown</small><strong>' + escHtml(activeGodown) + '</strong></div>' +
           '<div class="kpi"><small>Master Items</small><strong>' + masterCount + '</strong></div>' +
           '<div class="kpi"><small>Inward</small><strong>' + inSum.toFixed(2) + '</strong></div>' +
@@ -349,33 +549,37 @@ DASHBOARD_SCRIPT = """
       }
 
       function renderEntrySelect() {
-        var sel = document.getElementById("entryItem");
-        if (!sel) return;
-        var prevVal = sel.value;
-        var names = dailyRows.map(function(r) { return r.name; });
-        if (!names.length) {
-          sel.innerHTML = '<option value="">-- Item Master mein item add karo --</option>';
-          return;
-        }
-        sel.innerHTML = names.map(function(n) { return '<option value="' + escHtml(n) + '">' + escHtml(n) + '</option>'; }).join("");
-        if (prevVal && names.indexOf(prevVal) !== -1) sel.value = prevVal;
+        var names = getSnapshotRows().map(function(r) { return r.name; });
+        var opts = names.length
+          ? names.map(function(n) { return '<option value="' + escHtml(n) + '">' + escHtml(n) + '</option>'; }).join("")
+          : '<option value="">-- Item Master mein item add karo --</option>';
+
+        ["entryItem", "dashQuickItem"].forEach(function(id) {
+          var sel = document.getElementById(id);
+          if (!sel) return;
+          var prevVal = sel.value;
+          sel.innerHTML = opts;
+          if (prevVal && names.indexOf(prevVal) !== -1) sel.value = prevVal;
+        });
       }
 
       function renderAvailableStock() {
-        var q = itemKey(searchBox.value || "");
+        var q = itemKey(searchBox ? searchBox.value : "");
         var list = document.getElementById("availStockList");
         var cnt = document.getElementById("availCount");
         var statusEl = document.getElementById("availLookupStatus");
         if (!list) return;
-        var filtered = dailyRows.filter(function(r) {
+        var safeRows = Array.isArray(dailyRows) ? dailyRows : [];
+        var filtered = safeRows.filter(function(r) {
           return !q || itemKey(r.name).indexOf(q) !== -1;
         });
         if (cnt) cnt.textContent = filtered.length + " items";
+        var dVal = dateInput ? dateInput.value : today;
         if (statusEl) {
           if (lookupDateValue) {
-            statusEl.textContent = "Lookup Date: " + lookupDateValue + " (vs Cur & " + dateInput.value + ")";
+            statusEl.textContent = "Lookup Date: " + lookupDateValue + " (vs Cur & " + dVal + ")";
           } else {
-            statusEl.textContent = "Showing Current Stock + Selected Date (" + dateInput.value + ")";
+            statusEl.textContent = "Showing Current Stock + Selected Date (" + dVal + ")";
           }
         }
         if (!filtered.length) {
@@ -400,13 +604,13 @@ DASHBOARD_SCRIPT = """
                 ? Number(lookupRow.selected_date_stock)
                 : calcAdjusted(lookupRow))
             : null;
-          var lastText = formatLastEntryText(lookupRow || r, r.name, lookupDateValue || dateInput.value);
+          var lastText = formatLastEntryText(lookupRow || r, r.name, lookupDateValue || dVal);
 
           return '<div class="avail-item ' + cls + '" data-name="' + escHtml(r.name) + '" title="Min Stock: ' + minS + '">' +
             '<div>' +
               '<span class="st-dot ' + cls + '"></span><strong>' + escHtml(r.name) + '</strong><br>' +
               '<small style="color:var(--muted);">' + escHtml(r.unit || "pcs") + ' | Min: ' + minS + '</small><br>' +
-              '<small style="color:var(--muted);">Date (' + escHtml(dateInput.value) + '): <strong>' + selectedStock.toFixed(2) + '</strong></small>' +
+              '<small style="color:var(--muted);">Date (' + escHtml(dVal) + '): <strong>' + selectedStock.toFixed(2) + '</strong></small>' +
               (lookupDateValue ? ('<br><small style="color:var(--muted);">' + escHtml(lookupDateValue) + ': <strong>' + (lookupVal != null ? lookupVal.toFixed(2) : "-") + '</strong></small>') : '') +
               '<br><small style="color:var(--muted);">' + escHtml(lastText) + '</small>' +
             '</div>' +
@@ -469,12 +673,12 @@ DASHBOARD_SCRIPT = """
         if (!tbody) return;
 
         var running = {};
-        dailyRows.forEach(function(r) { running[itemKey(r.name)] = Number(r.opening || 0); });
+        (Array.isArray(dailyRows) ? dailyRows : []).forEach(function(r) { running[itemKey(r.name)] = Number(r.opening || 0); });
 
         var inTotal = 0, outTotal = 0, miscTotal = 0, shown = 0;
         var rowsHtml = [];
 
-        ledgerEntries.forEach(function(e, idx) {
+        (Array.isArray(ledgerEntries) ? ledgerEntries : []).forEach(function(e, idx) {
           var k = itemKey(e.name);
           var qty = Number(e.qty || 0);
           var cur = (running[k] != null ? running[k] : 0);
@@ -513,7 +717,6 @@ DASHBOARD_SCRIPT = """
         tbody.innerHTML = rowsHtml.join("");
       }
 
-      // --- Party / Bill Ledger Search (Day / Custom / Overall, note-only match, item-wise breakdown) ---
       var partySearchInput = document.getElementById("partySearchInput");
       var partyScopeSelect = document.getElementById("partyScopeSelect");
       var partyFromDate = document.getElementById("partyFromDate");
@@ -690,12 +893,11 @@ DASHBOARD_SCRIPT = """
         });
       }
 
-      // --- Physical Stock vs Web Report (Tally only -> Save Pending -> Admin Approve) ---
       var reconDraftLines = [];
       var reconRecords = [];
 
       function initReconDraftFromDaily() {
-        reconDraftLines = dailyRows.map(function(r) {
+        reconDraftLines = (Array.isArray(dailyRows) ? dailyRows : []).map(function(r) {
           var webClosing = calcAdjusted(r);
           return {
             name: r.name,
@@ -874,14 +1076,18 @@ DASHBOARD_SCRIPT = """
       if (reconStatusFilter) reconStatusFilter.addEventListener("change", refreshReconsFromServer);
 
       function renderDaily() {
-        var q = itemKey(searchBox.value || "");
+        var q = itemKey(searchBox ? searchBox.value : "");
         var tbody = document.getElementById("dailyBody");
+        if (!Array.isArray(dailyRows)) dailyRows = [];
         if (!dailyRows.length) {
-          tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:#6b7280;">Item Master khali hai. Admin/Manager "Item Master" tab mein items add kare.</td></tr>';
+          if (tbody) {
+            tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:#6b7280;">Item Master khali hai. Admin/Manager "Item Master" tab mein items add kare.</td></tr>';
+          }
           renderKPIs();
           renderEntrySelect();
           renderAvailableStock();
           renderLedger();
+          renderOverviewDashboard();
           return;
         }
         var html = "";
@@ -905,11 +1111,14 @@ DASHBOARD_SCRIPT = """
             '<td><button type="button" class="danger d-del mgr-admin-only" data-i="' + i + '">X</button></td>' +
           '</tr>';
         });
-        tbody.innerHTML = html || '<tr><td colspan="11" style="text-align:center;color:#6b7280;">Search se match nahi hua.</td></tr>';
+        if (tbody) {
+          tbody.innerHTML = html || '<tr><td colspan="11" style="text-align:center;color:#6b7280;">Search se match nahi hua.</td></tr>';
+        }
         renderKPIs();
         renderEntrySelect();
         renderAvailableStock();
         renderLedger();
+        renderOverviewDashboard();
       }
 
       function renderMaster() {
@@ -1341,6 +1550,8 @@ DASHBOARD_SCRIPT = """
               }
               renderMaster();
               renderKPIs();
+              renderEntrySelect();
+              renderOverviewDashboard();
               return;
             }
             var prevMap = {};
@@ -1364,6 +1575,8 @@ DASHBOARD_SCRIPT = """
             setS(MASTER_KEY, JSON.stringify(masterItems));
             renderMaster();
             renderKPIs();
+            renderEntrySelect();
+            renderOverviewDashboard();
           })
           .catch(function() {});
       }
@@ -1414,25 +1627,84 @@ DASHBOARD_SCRIPT = """
 
       document.querySelectorAll(".tab").forEach(function(btn) {
         btn.addEventListener("click", function() {
-          var mode = btn.getAttribute("data-tab");
-          if (isReportMode(mode) && role === "operator") {
-            setStatus("403: Reports sirf Admin / Manager ke liye hain", true);
-            return;
-          }
-          document.querySelectorAll(".tab").forEach(function(b) { b.className = "secondary tab" + (b === btn ? " active" : ""); });
-          document.querySelectorAll(".panel").forEach(function(p) { p.className = "panel" + (p.id === "panel-" + mode ? " active" : ""); });
-          if (mode === "master") refreshMasterFromServer(activeGodown);
-          if (mode === "monthly") renderReport("monthly");
-          if (mode === "yearly") renderReport("yearly");
-          if (mode === "period") renderReport("period");
-          if (mode === "recon") {
-            initReconDraftFromDaily();
-            renderReconTable();
-            refreshReconsFromServer();
-          }
-          setStatus("Ready (" + activeGodown + " | " + mode + ")", false);
+          activateTab(btn.getAttribute("data-tab"));
         });
       });
+
+      var btnDashGoDaily = document.getElementById("btnDashGoDaily");
+      if (btnDashGoDaily) {
+        btnDashGoDaily.addEventListener("click", function() { activateTab("daily"); });
+      }
+
+      function appendLedgerEntry(name, type, qty, wt, note, statusElId) {
+        if (isDayLocked(activeGodown, dateInput.value) && role !== "admin") {
+          setStatus("423: Day locked hai (" + dateInput.value + ")", true);
+          return false;
+        }
+        var cleanName = normItemName(name || "");
+        var cleanType = type || "OUT";
+        var numQty = parseFloat(qty || "0");
+        var numWt = parseFloat(wt || "0");
+        var cleanNote = String(note || "").trim();
+        if (!cleanName || isNaN(numQty) || numQty === 0) {
+          setStatus("Item aur non-zero Qty daalo", true);
+          return false;
+        }
+        if (!dailyRows.some(function(r) { return itemKey(r.name) === itemKey(cleanName); })) {
+          var mMatch = masterItems.find(function(m) { return itemKey(m.name) === itemKey(cleanName); });
+          dailyRows.push({
+            name: cleanName,
+            unit: (mMatch && mMatch.unit) || "pcs",
+            min_stock: (mMatch && mMatch.min_stock != null) ? Number(mMatch.min_stock) : DEFAULT_MIN_STOCK,
+            opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: "", misc: ""
+          });
+        }
+        var nowTime = new Date().toTimeString().slice(0, 5);
+        ledgerEntries.push({
+          id: Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+          time: nowTime,
+          name: cleanName,
+          type: cleanType,
+          qty: numQty,
+          sub_wt: isNaN(numWt) ? 0 : numWt,
+          note: cleanNote
+        });
+        saveLedger(activeGodown, dateInput.value, ledgerEntries);
+        recomputeDailyFromLedger();
+        setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
+        renderDaily();
+        var msg = "Entry added: " + cleanType + " " + cleanName;
+        setStatus(msg, false);
+        if (statusElId) {
+          var stEl = document.getElementById(statusElId);
+          if (stEl) stEl.textContent = msg;
+        }
+        return true;
+      }
+
+      var btnDashQuickAdd = document.getElementById("btnDashQuickAdd");
+      if (btnDashQuickAdd) {
+        btnDashQuickAdd.addEventListener("click", function() {
+          var qItem = document.getElementById("dashQuickItem");
+          var qType = document.getElementById("dashQuickType");
+          var qQty = document.getElementById("dashQuickQty");
+          var qWt = document.getElementById("dashQuickWt");
+          var qNote = document.getElementById("dashQuickNote");
+          var ok = appendLedgerEntry(
+            qItem ? qItem.value : "",
+            qType ? qType.value : "OUT",
+            qQty ? qQty.value : "",
+            qWt ? qWt.value : "",
+            qNote ? qNote.value : "",
+            "dashQuickStatus"
+          );
+          if (ok) {
+            if (qQty) qQty.value = "";
+            if (qWt) qWt.value = "";
+            if (qNote) qNote.value = "";
+          }
+        });
+      }
 
       document.querySelectorAll(".ledger-filter").forEach(function(btn) {
         btn.addEventListener("click", function() {
@@ -1444,50 +1716,36 @@ DASHBOARD_SCRIPT = """
         });
       });
 
-      var availListEl = document.getElementById("availStockList");
-      if (availListEl) {
-        availListEl.addEventListener("click", function(e) {
+      ["availStockList", "dashTopStockList", "dashLowStockList"].forEach(function(listId) {
+        var el = document.getElementById(listId);
+        if (!el) return;
+        el.addEventListener("click", function(e) {
           var card = e.target.closest ? e.target.closest(".avail-item") : null;
           if (!card) return;
-          var sel = document.getElementById("entryItem");
-          if (sel) sel.value = card.getAttribute("data-name") || "";
+          var name = card.getAttribute("data-name") || "";
+          ["entryItem", "dashQuickItem"].forEach(function(id) {
+            var sel = document.getElementById(id);
+            if (sel && name) sel.value = name;
+          });
         });
-      }
+      });
 
       var btnAddEntry = document.getElementById("btnAddEntry");
       if (btnAddEntry) {
         btnAddEntry.addEventListener("click", function() {
-          if (isDayLocked(activeGodown, dateInput.value) && role !== "admin") {
-            setStatus("423: Day locked hai (" + dateInput.value + ")", true);
-            return;
+          var ok = appendLedgerEntry(
+            document.getElementById("entryItem").value,
+            document.getElementById("entryType").value,
+            document.getElementById("entryQty").value,
+            document.getElementById("entryWt").value,
+            document.getElementById("entryNote").value,
+            ""
+          );
+          if (ok) {
+            document.getElementById("entryQty").value = "";
+            document.getElementById("entryWt").value = "";
+            document.getElementById("entryNote").value = "";
           }
-          var name = normItemName(document.getElementById("entryItem").value || "");
-          var type = document.getElementById("entryType").value || "OUT";
-          var qty = parseFloat(document.getElementById("entryQty").value || "0");
-          var wt = parseFloat(document.getElementById("entryWt").value || "0");
-          var note = (document.getElementById("entryNote").value || "").trim();
-          if (!name || isNaN(qty) || qty === 0) {
-            setStatus("Item aur non-zero Qty daalo", true);
-            return;
-          }
-          var nowTime = new Date().toTimeString().slice(0, 5);
-          ledgerEntries.push({
-            id: Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-            time: nowTime,
-            name: name,
-            type: type,
-            qty: qty,
-            sub_wt: isNaN(wt) ? 0 : wt,
-            note: note
-          });
-          saveLedger(activeGodown, dateInput.value, ledgerEntries);
-          recomputeDailyFromLedger();
-          setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
-          document.getElementById("entryQty").value = "";
-          document.getElementById("entryWt").value = "";
-          document.getElementById("entryNote").value = "";
-          renderDaily();
-          setStatus("Entry added: " + type + " " + name, false);
         });
       }
 
@@ -1607,6 +1865,7 @@ DASHBOARD_SCRIPT = """
           setS(MASTER_KEY, JSON.stringify(masterItems));
           renderMaster();
           renderKPIs();
+          renderOverviewDashboard();
           syncMasterToServer(activeGodown);
         });
       }
@@ -1903,6 +2162,7 @@ DASHBOARD_SCRIPT = """
       if (periodToInput) periodToInput.addEventListener("change", function() { renderReport("period"); });
       searchBox.addEventListener("input", renderDaily);
 
+      dashboardReady = true;
       renderMaster();
       renderDaily();
       initReconDraftFromDaily();

@@ -8,9 +8,10 @@ stock_html_str = f"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SKJ StockDesk - Stock Register</title>
+  <title>SKJ StockDesk - Dashboard</title>
   <style>{DASHBOARD_CSS}</style>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body data-role="operator">
   <div class="container">
@@ -39,7 +40,8 @@ stock_html_str = f"""<!DOCTYPE html>
     </div>
 
     <div class="tabs">
-      <button type="button" class="secondary tab active" data-tab="daily">Daily Register</button>
+      <button type="button" class="secondary tab active" data-tab="dashboard">Dashboard</button>
+      <button type="button" class="secondary tab" data-tab="daily">Daily Register</button>
       <button type="button" class="secondary tab" data-tab="recon">Physical Tally</button>
       <button type="button" class="secondary tab mgr-admin-only" data-tab="master">Item Master</button>
       <button type="button" class="secondary tab mgr-admin-only" data-tab="monthly">Monthly Report</button>
@@ -49,7 +51,91 @@ stock_html_str = f"""<!DOCTYPE html>
 
     <div class="summary" id="kpiRow"></div>
 
-    <div class="panel active" id="panel-daily">
+    <div class="panel active" id="panel-dashboard">
+      <div class="chart-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));margin-bottom:12px;">
+        <div class="chart-card">
+          <div class="aside-head">
+            <strong>IN / OUT Flow (Today)</strong>
+            <span class="hint">Live</span>
+          </div>
+          <div style="position:relative;height:210px;width:100%;">
+            <canvas id="dashFlowChart"></canvas>
+          </div>
+        </div>
+        <div class="chart-card">
+          <div class="aside-head">
+            <strong>Top Stock Volume</strong>
+            <span class="hint">Adjusted</span>
+          </div>
+          <div style="position:relative;height:210px;width:100%;">
+            <canvas id="dashVolumeChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="chart-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));margin-bottom:12px;">
+        <div class="chart-card">
+          <div class="aside-head">
+            <strong>Top Stock Snapshot</strong>
+            <span class="hint" id="dashTopCount">0 items</span>
+          </div>
+          <div class="avail-list" id="dashTopStockList"></div>
+        </div>
+        <div class="chart-card">
+          <div class="aside-head">
+            <strong>Low &amp; Out-of-Stock Alerts</strong>
+            <span class="hint" id="dashAlertCount">0 alerts</span>
+          </div>
+          <div class="avail-list" id="dashLowStockList"></div>
+        </div>
+      </div>
+
+      <div class="chart-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));">
+        <div class="chart-card">
+          <div class="aside-head">
+            <strong>Recent Entries (Today)</strong>
+            <button type="button" class="secondary" id="btnDashGoDaily" style="padding:4px 9px;font-size:0.78rem;">Open Register</button>
+          </div>
+          <div class="table-wrap">
+            <table style="min-width:440px;">
+              <thead>
+                <tr>
+                  <th style="width:72px">Time</th>
+                  <th>Item</th>
+                  <th style="width:76px">Type</th>
+                  <th class="num" style="width:82px">Qty</th>
+                  <th>Note</th>
+                </tr>
+              </thead>
+              <tbody id="dashRecentBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <strong style="display:block;margin-bottom:8px;">Quick Entry</strong>
+          <div class="entry-row">
+            <select id="dashQuickItem" style="flex:1;min-width:150px;"></select>
+            <select id="dashQuickType" style="width:108px;">
+              <option value="OUT">OUT (-)</option>
+              <option value="IN">IN (+)</option>
+              <option value="MISC">MISC (+/-)</option>
+            </select>
+          </div>
+          <div class="entry-row" style="margin-top:8px;">
+            <input type="number" id="dashQuickQty" step="0.01" placeholder="Qty" style="width:105px;" />
+            <input type="number" id="dashQuickWt" step="0.001" placeholder="Wt (kg)" style="width:105px;" />
+            <input type="text" id="dashQuickNote" placeholder="Party / bill / note" style="flex:1;min-width:130px;" />
+          </div>
+          <div class="add-row" style="margin-top:10px;align-items:center;">
+            <button type="button" id="btnDashQuickAdd">+ Add Entry</button>
+            <span class="hint" id="dashQuickStatus" style="margin:0;"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-daily">
       <div class="desk-grid">
         <aside class="stock-aside">
           <div class="aside-head">
