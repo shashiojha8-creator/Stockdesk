@@ -233,6 +233,31 @@ DASHBOARD_SCRIPT = """
       var dailyRows = loadDay(activeGodown, dateInput.value);
       var ledgerEntries = loadLedger(activeGodown, dateInput.value);
       var ledgerFilter = "ALL"; // ALL | IN | OUT | MISC
+      var stockInsightsMap = {};
+      var lookupDateValue = "";
+      var lookupRowsByKey = {};
+
+      function formatLastEntryText(rowObj, itemName, fallbackDate) {
+        var le = rowObj && rowObj.last_entry;
+        if (le && (le.date || le.type)) {
+          var dt = le.date || fallbackDate || "-";
+          var tm = le.time ? (" " + le.time) : "";
+          var tp = le.type ? (" " + le.type) : "";
+          return "Last: " + dt + tm + tp;
+        }
+        var k = itemKey(itemName);
+        var entries = Array.isArray(ledgerEntries) ? ledgerEntries : [];
+        for (var i = entries.length - 1; i >= 0; i--) {
+          var e = entries[i];
+          if (itemKey(e.name) === k) {
+            var edt = e.date || fallbackDate || dateInput.value || "-";
+            var etm = e.time ? (" " + e.time) : "";
+            var etp = e.type ? (" " + e.type) : "";
+            return "Last: " + edt + etm + etp;
+          }
+        }
+        return "Last: -";
+      }
 
       function recomputeDailyFromLedger() {
         var byName = {};
@@ -340,24 +365,102 @@ DASHBOARD_SCRIPT = """
         var q = itemKey(searchBox.value || "");
         var list = document.getElementById("availStockList");
         var cnt = document.getElementById("availCount");
+        var statusEl = document.getElementById("availLookupStatus");
         if (!list) return;
         var filtered = dailyRows.filter(function(r) {
           return !q || itemKey(r.name).indexOf(q) !== -1;
         });
         if (cnt) cnt.textContent = filtered.length + " items";
+        if (statusEl) {
+          if (lookupDateValue) {
+            statusEl.textContent = "Lookup Date: " + lookupDateValue + " (vs Cur & " + dateInput.value + ")";
+          } else {
+            statusEl.textContent = "Showing Current Stock + Selected Date (" + dateInput.value + ")";
+          }
+        }
         if (!filtered.length) {
           list.innerHTML = '<div class="hint">No matching stock</div>';
           return;
         }
         list.innerHTML = filtered.map(function(r) {
-          var avail = calcAdjusted(r);
+          var k = itemKey(r.name);
+          var selectedStock = (r.selected_date_stock != null && !isNaN(Number(r.selected_date_stock)))
+            ? Number(r.selected_date_stock)
+            : calcAdjusted(r);
+          var insight = stockInsightsMap[k];
+          var currentStock = (r.current_stock != null && !isNaN(Number(r.current_stock)))
+            ? Number(r.current_stock)
+            : (insight && insight.current_stock != null ? Number(insight.current_stock) : selectedStock);
           var minS = getMinStock(r.name, r);
-          var cls = stockStatusClass(avail, r.name, r);
+          var cls = stockStatusClass(currentStock, r.name, r);
+
+          var lookupRow = lookupDateValue ? lookupRowsByKey[k] : null;
+          var lookupVal = lookupRow
+            ? ((lookupRow.selected_date_stock != null && !isNaN(Number(lookupRow.selected_date_stock)))
+                ? Number(lookupRow.selected_date_stock)
+                : calcAdjusted(lookupRow))
+            : null;
+          var lastText = formatLastEntryText(lookupRow || r, r.name, lookupDateValue || dateInput.value);
+
           return '<div class="avail-item ' + cls + '" data-name="' + escHtml(r.name) + '" title="Min Stock: ' + minS + '">' +
-            '<div><span class="st-dot ' + cls + '"></span><strong>' + escHtml(r.name) + '</strong><br><small style="color:var(--muted);">' + escHtml(r.unit || "pcs") + ' | Min: ' + minS + '</small></div>' +
-            '<strong class="st-qty ' + cls + '">' + avail.toFixed(2) + '</strong>' +
+            '<div>' +
+              '<span class="st-dot ' + cls + '"></span><strong>' + escHtml(r.name) + '</strong><br>' +
+              '<small style="color:var(--muted);">' + escHtml(r.unit || "pcs") + ' | Min: ' + minS + '</small><br>' +
+              '<small style="color:var(--muted);">Date (' + escHtml(dateInput.value) + '): <strong>' + selectedStock.toFixed(2) + '</strong></small>' +
+              (lookupDateValue ? ('<br><small style="color:var(--muted);">' + escHtml(lookupDateValue) + ': <strong>' + (lookupVal != null ? lookupVal.toFixed(2) : "-") + '</strong></small>') : '') +
+              '<br><small style="color:var(--muted);">' + escHtml(lastText) + '</small>' +
+            '</div>' +
+            '<div style="text-align:right;"><small style="color:var(--muted);">Cur</small><br><strong class="st-qty ' + cls + '">' + currentStock.toFixed(2) + '</strong></div>' +
           '</div>';
         }).join("");
+      }
+
+      function runStockDateLookup() {
+        var inp = document.getElementById("availLookupDate");
+        var targetD = inp ? String(inp.value || "").trim() : "";
+        if (!targetD) {
+          setStatus("Particular date lookup ke liye date select karo", true);
+          return;
+        }
+        lookupDateValue = targetD;
+        lookupRowsByKey = {};
+        var localRows = loadDay(activeGodown, targetD);
+        localRows.forEach(function(r) { lookupRowsByKey[itemKey(r.name)] = r; });
+        renderAvailableStock();
+
+        var url = "/api/stock-on-date?godown=" + encodeURIComponent(activeGodown) + "&date=" + encodeURIComponent(targetD);
+        fetch(url, { credentials: "same-origin", headers: authHeaders() })
+          .then(function(res) { return res.ok ? res.json() : null; })
+          .then(function(doc) {
+            if (!doc || !Array.isArray(doc.rows)) return;
+            lookupRowsByKey = {};
+            doc.rows.forEach(function(r) { lookupRowsByKey[itemKey(r.name)] = r; });
+            if (doc.stock_insights && typeof doc.stock_insights === "object") {
+              stockInsightsMap = Object.assign({}, stockInsightsMap, doc.stock_insights);
+            }
+            renderAvailableStock();
+            setStatus("Stock on " + targetD + " loaded", false);
+          })
+          .catch(function() {});
+      }
+
+      var btnAvailLookup = document.getElementById("btnAvailLookup");
+      if (btnAvailLookup) btnAvailLookup.addEventListener("click", runStockDateLookup);
+      var availLookupDateEl = document.getElementById("availLookupDate");
+      if (availLookupDateEl) {
+        availLookupDateEl.addEventListener("change", function() {
+          if (availLookupDateEl.value) runStockDateLookup();
+        });
+      }
+      var btnAvailReset = document.getElementById("btnAvailReset");
+      if (btnAvailReset) {
+        btnAvailReset.addEventListener("click", function() {
+          lookupDateValue = "";
+          lookupRowsByKey = {};
+          if (availLookupDateEl) availLookupDateEl.value = "";
+          renderAvailableStock();
+          setStatus("Reset to Current Stock + Selected Date", false);
+        });
       }
 
       function renderLedger() {
@@ -1271,6 +1374,9 @@ DASHBOARD_SCRIPT = """
           .then(function(res) { return res.ok ? res.json() : null; })
           .then(function(doc) {
             if (!doc || typeof doc !== "object") return;
+            if (doc.stock_insights && typeof doc.stock_insights === "object") {
+              stockInsightsMap = doc.stock_insights;
+            }
             if (Array.isArray(doc.rows) && doc.rows.length) {
               dailyRows = doc.rows.map(function(r) {
                 return Object.assign({ misc_qty: parseMiscNum(r), misc: r.misc || "" }, r);
@@ -1762,6 +1868,8 @@ DASHBOARD_SCRIPT = """
         }
         activeGodown = nextG;
         setS("stock_godown", activeGodown);
+        lookupDateValue = "";
+        lookupRowsByKey = {};
         dailyRows = loadDay(activeGodown, dateInput.value);
         ledgerEntries = loadLedger(activeGodown, dateInput.value);
         renderDaily();
@@ -1776,6 +1884,8 @@ DASHBOARD_SCRIPT = """
         });
       });
       dateInput.addEventListener("change", function() {
+        lookupDateValue = "";
+        lookupRowsByKey = {};
         dailyRows = loadDay(activeGodown, dateInput.value);
         ledgerEntries = loadLedger(activeGodown, dateInput.value);
         renderDaily();
