@@ -56,6 +56,12 @@ stock_html_str = f"""<!DOCTYPE html>
             <strong>Available Stock</strong>
             <span class="hint" id="availCount">0 items</span>
           </div>
+          <div class="avail-lookup" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0 8px;">
+            <input type="date" id="availLookupDate" title="Particular date stock lookup" style="flex:1;min-width:130px;" />
+            <button type="button" class="secondary" id="btnAvailLookup" style="padding:4px 8px;">Check</button>
+            <button type="button" class="secondary" id="btnAvailReset" style="padding:4px 8px;">Reset</button>
+          </div>
+          <div class="hint" id="availLookupStatus" style="margin-bottom:6px;">Showing Current Stock + Selected Date</div>
           <div class="avail-list" id="availStockList"></div>
         </aside>
 

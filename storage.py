@@ -412,6 +412,116 @@ def get_prev_closing_map(godown: str, date_str: str) -> dict[str, float]:
     return closing_map
 
 
+def get_item_stock_insights(godown: str, up_to_date: str = "") -> dict[str, dict[str, Any]]:
+    """
+    Cumulative stock and last entry metadata per item for a godown.
+    If up_to_date is provided, computes up to that date (inclusive);
+    otherwise computes across all stored daily_stock documents.
+    """
+    clean_g = (godown or DEFAULT_GODOWN).strip()
+    query: dict[str, Any] = {"godown": clean_g}
+    clean_date = (up_to_date or "").strip()
+    if clean_date:
+        query["date"] = {"$lte": clean_date}
+
+    docs = list(get_db().daily_stock.find(query, {"_id": 0}).sort("date", ASCENDING))
+    insights: dict[str, dict[str, Any]] = {}
+    seeded: set[str] = set()
+
+    for doc in docs:
+        d_str = str(doc.get("date") or "").strip()
+        for row in doc.get("rows", []):
+            name = _norm_item_name(row.get("name"))
+            key = name.lower()
+            if not key:
+                continue
+            opening = _safe_float(row.get("opening", 0), 0.0)
+            inward = _safe_float(row.get("inward", 0), 0.0)
+            outward = _safe_float(row.get("outward", 0), 0.0)
+            misc_qty = _parse_misc_qty(row)
+
+            if key not in insights:
+                insights[key] = {
+                    "name": name,
+                    "current_stock": 0.0,
+                    "last_entry": None,
+                }
+            if key not in seeded:
+                insights[key]["current_stock"] = round(opening + inward - outward + misc_qty, 3)
+                seeded.add(key)
+            else:
+                insights[key]["current_stock"] = round(
+                    insights[key]["current_stock"] + inward - outward + misc_qty, 3
+                )
+
+            if inward != 0 or outward != 0 or misc_qty != 0:
+                if misc_qty != 0 and inward == 0 and outward == 0:
+                    etype = "MISC"
+                    qty = misc_qty
+                elif inward >= outward:
+                    etype = "IN"
+                    qty = inward
+                else:
+                    etype = "OUT"
+                    qty = outward
+                insights[key]["last_entry"] = {
+                    "date": d_str,
+                    "time": "",
+                    "type": etype,
+                    "qty": qty,
+                }
+
+        for entry in doc.get("ledger") or []:
+            name = _norm_item_name(entry.get("name"))
+            key = name.lower()
+            if not key:
+                continue
+            insights.setdefault(key, {"name": name, "current_stock": 0.0, "last_entry": None})
+            etype = str(entry.get("type") or "OUT").strip().upper()
+            if etype not in ("IN", "OUT", "MISC"):
+                etype = "OUT"
+            insights[key]["last_entry"] = {
+                "date": d_str,
+                "time": str(entry.get("time") or "").strip(),
+                "type": etype,
+                "qty": _safe_float(entry.get("qty", 0), 0.0),
+            }
+
+    return insights
+
+
+def get_stock_on_date(godown: str, date_str: str) -> dict[str, Any]:
+    """Return date-specific stock rows enriched with overall current_stock and last_entry."""
+    clean_g = (godown or DEFAULT_GODOWN).strip()
+    clean_d = (date_str or "").strip()
+    daily = get_daily_stock(clean_g, clean_d)
+    overall_map = get_item_stock_insights(clean_g)
+    date_map = get_item_stock_insights(clean_g, up_to_date=clean_d)
+
+    enriched_rows: list[dict[str, Any]] = []
+    for row in daily.get("rows", []):
+        name = _norm_item_name(row.get("name"))
+        key = name.lower()
+        selected_stock = _safe_float(row.get("adjusted_closing", row.get("closing", 0.0)), 0.0)
+        ov = overall_map.get(key, {})
+        dt = date_map.get(key, {})
+        current_stock = _safe_float(ov.get("current_stock", selected_stock), selected_stock)
+        last_entry = dt.get("last_entry") or ov.get("last_entry")
+        enriched_rows.append(
+            {
+                **row,
+                "selected_date_stock": selected_stock,
+                "current_stock": current_stock,
+                "last_entry": last_entry,
+            }
+        )
+
+    return {
+        **daily,
+        "rows": enriched_rows,
+    }
+
+
 def get_daily_stock(godown: str, date_str: str) -> dict[str, Any]:
     clean_g = (godown or DEFAULT_GODOWN).strip()
     prev_map = get_prev_closing_map(clean_g, date_str)

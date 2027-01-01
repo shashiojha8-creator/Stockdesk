@@ -29,9 +29,11 @@ from storage import (
     approve_physical_recon,
     ensure_indexes_and_seed,
     get_daily_stock,
+    get_item_stock_insights,
     get_party_ledger,
     get_physical_recon,
     get_reports,
+    get_stock_on_date,
     list_godowns,
     list_master_items,
     list_physical_recons,
@@ -257,6 +259,38 @@ def _save_daily_compat(
     return save_daily_stock(**kwargs)
 
 
+def _enrich_daily_payload(godown: str, date_str: str, payload: dict[str, Any]) -> dict[str, Any]:
+    clean_g = (godown or DEFAULT_GODOWN).strip()
+    overall = get_item_stock_insights(clean_g)
+    as_of = get_item_stock_insights(clean_g, up_to_date=date_str)
+    rows = []
+    for row in payload.get("rows", []):
+        name = _norm_item_name(str(row.get("name") or ""))
+        key = name.lower()
+        selected_stock = row.get("selected_date_stock")
+        if selected_stock is None:
+            selected_stock = row.get("adjusted_closing", row.get("closing", 0.0))
+        ov = overall.get(key, {})
+        dt = as_of.get(key, {})
+        current_stock = row.get("current_stock")
+        if current_stock is None:
+            current_stock = ov.get("current_stock", selected_stock)
+        last_entry = row.get("last_entry") or dt.get("last_entry") or ov.get("last_entry")
+        rows.append(
+            {
+                **row,
+                "selected_date_stock": selected_stock,
+                "current_stock": current_stock,
+                "last_entry": last_entry,
+            }
+        )
+    return {
+        **payload,
+        "rows": rows,
+        "stock_insights": overall,
+    }
+
+
 @app.get("/", response_class=HTMLResponse)
 def root(request: Request, authorization: str | None = Header(default=None)):
     if _require_user(request, authorization):
@@ -405,7 +439,32 @@ def api_get_daily(
         return JSONResponse(status_code=400, content={"detail": "date (YYYY-MM-DD) is required"})
     if not DATE_RE.match(date.strip()):
         return JSONResponse(status_code=400, content={"detail": "date must be in YYYY-MM-DD format."})
-    return get_daily_stock(godown=godown, date_str=date.strip())
+    clean_d = date.strip()
+    doc = get_stock_on_date(godown=godown, date_str=clean_d)
+    return _enrich_daily_payload(godown=godown, date_str=clean_d, payload=doc)
+
+
+@app.get("/api/stock-on-date")
+def api_get_stock_on_date(
+    request: Request,
+    godown: str = DEFAULT_GODOWN,
+    date: str = "",
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    role = _role_norm(user)
+    if not _check_godown_access(user, role, godown):
+        return JSONResponse(status_code=403, content={"detail": "Godown access forbidden."})
+    try:
+        clean_d = _normalize_iso_date(date, "date")
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+    if not clean_d:
+        return JSONResponse(status_code=400, content={"detail": "date (YYYY-MM-DD) is required"})
+    doc = get_stock_on_date(godown=godown, date_str=clean_d)
+    return _enrich_daily_payload(godown=godown, date_str=clean_d, payload=doc)
 
 
 @app.post("/api/daily")
@@ -450,7 +509,7 @@ def api_post_daily(
             actor=user,
             misc=payload.misc.strip(),
         )
-        return saved
+        return _enrich_daily_payload(godown=payload.godown, date_str=payload.date.strip(), payload=saved)
     except PermissionError as exc:
         return JSONResponse(status_code=423, content={"detail": str(exc)})
 
