@@ -77,6 +77,7 @@ stock_html_str = f"""<!DOCTYPE html>
         <div class="tabs">
           <button type="button" class="secondary tab mgr-admin-only" data-tab="master">Item Master</button>
           <button type="button" class="secondary tab nav-audit" data-tab="recon">Physical Tally</button>
+          <button type="button" class="secondary tab admin-only" data-tab="users">Users</button>
         </div>
       </div>
     </div>
@@ -370,6 +371,40 @@ stock_html_str = f"""<!DOCTYPE html>
             </tr>
           </thead>
           <tbody id="masterBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel admin-only" id="panel-users">
+      <div class="entry-card" style="margin-bottom:12px;">
+        <strong style="display:block;margin-bottom:8px;">Add New User (Admin Only)</strong>
+        <div class="entry-row" style="gap:8px;flex-wrap:wrap;align-items:center;">
+          <input type="text" id="usrNewName" placeholder="Username (e.g. ravi_op)" style="width:180px;" />
+          <input type="password" id="usrNewPass" placeholder="Password (min 6 chars)" style="width:190px;" />
+          <select id="usrNewRole" style="width:130px;">
+            <option value="operator">Operator</option>
+            <option value="manager">Manager</option>
+            <option value="admin">Admin</option>
+          </select>
+          <select id="usrNewGodown" style="width:140px;"></select>
+          <button type="button" id="btnUserAdd">+ Add User</button>
+          <button type="button" class="secondary" id="btnUserRefresh">Refresh</button>
+        </div>
+        <div class="hint" id="userMgmtStatus" style="margin-top:8px;">Manage roles, reset passwords, or disable users without deleting audit history.</div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Username</th>
+              <th style="width:120px">Role</th>
+              <th style="width:140px">Godown</th>
+              <th style="width:100px">Status</th>
+              <th style="width:260px">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="usersBody"></tbody>
         </table>
       </div>
     </div>

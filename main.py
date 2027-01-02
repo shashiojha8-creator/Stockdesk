@@ -27,6 +27,7 @@ from storage import (
     DEFAULT_GODOWN,
     _load_dotenv_if_present,
     approve_physical_recon,
+    create_user,
     ensure_indexes_and_seed,
     get_daily_stock,
     get_item_stock_insights,
@@ -37,11 +38,13 @@ from storage import (
     list_godowns,
     list_master_items,
     list_physical_recons,
+    list_users,
     ping_db,
     reject_physical_recon,
     save_daily_stock,
     save_master_items,
     save_physical_recon,
+    update_user,
     upsert_godown,
 )
 from ui_theme import LOGIN_CSS, DASHBOARD_CSS
@@ -61,6 +64,20 @@ class LoginPayload(BaseModel):
     username: str
     password: str
     godown: str = DEFAULT_GODOWN
+
+
+class UserCreatePayload(BaseModel):
+    username: str
+    password: str
+    role: Literal["admin", "manager", "operator"] = "operator"
+    godown: str = DEFAULT_GODOWN
+
+
+class UserUpdatePayload(BaseModel):
+    role: Literal["admin", "manager", "operator"] | None = None
+    active: bool | None = None
+    godown: str | None = None
+    new_password: str | None = None
 
 
 class GodownPayload(BaseModel):
@@ -356,6 +373,72 @@ def dashboard(request: Request, authorization: str | None = Header(default=None)
     if not _require_user(request, authorization):
         return RedirectResponse(url="/login", status_code=302)
     return HTMLResponse(content=stock_html_str, headers=NO_STORE_HEADERS)
+
+
+# --- User Management (Admin-Only) ---
+
+@app.get("/api/users")
+def api_get_users(request: Request, authorization: str | None = Header(default=None)):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    if _role_norm(user) != "admin":
+        return JSONResponse(status_code=403, content={"detail": "Only admin can view users."})
+    return {"users": list_users()}
+
+
+@app.post("/api/users")
+def api_create_user(
+    payload: UserCreatePayload,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    if _role_norm(user) != "admin":
+        return JSONResponse(status_code=403, content={"detail": "Only admin can create users."})
+    try:
+        created = create_user(
+            username=payload.username,
+            password=payload.password,
+            role=payload.role,
+            godown=payload.godown,
+            actor=user,
+        )
+        return {"user": created}
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+@app.patch("/api/users/{username}")
+def api_update_user(
+    username: str,
+    payload: UserUpdatePayload,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(request, authorization)
+    if not user:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    if _role_norm(user) != "admin":
+        return JSONResponse(status_code=403, content={"detail": "Only admin can update users."})
+    try:
+        updated = update_user(
+            username=username,
+            role=payload.role,
+            active=payload.active,
+            godown=payload.godown,
+            new_password=payload.new_password,
+            actor=user,
+        )
+        return {"user": updated}
+    except PermissionError as exc:
+        return JSONResponse(status_code=403, content={"detail": str(exc)})
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+    except KeyError as exc:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
 
 
 @app.get("/api/godowns")

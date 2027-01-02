@@ -22,6 +22,7 @@ DEFAULT_DB_NAME = "skj_stockdesk"
 DEFAULT_GODOWN = "Dhanbad"
 INITIAL_GODOWNS = ["Dhanbad", "Guwahati", "Bokaro"]
 DEFAULT_DNS_SERVERS = ["8.8.8.8", "1.1.1.1"]
+ALLOWED_ROLES = ("admin", "manager", "operator")
 
 DEFAULT_SEED_USERS: dict[str, str] = {
     "admin": hashlib.sha256("stock123".encode("utf-8")).hexdigest(),
@@ -230,18 +231,140 @@ def ensure_indexes_and_seed() -> None:
 
 # --- Users & Sessions ---
 
+def hash_password(password: str) -> str:
+    raw = str(password or "")
+    if len(raw) < 6:
+        raise ValueError("Password must be at least 6 characters.")
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def get_user(username: str) -> dict[str, Any] | None:
-    clean = (username or "").strip()
+    clean = (username or "").strip().lower()
     if not clean:
         return None
     return get_db().users.find_one({"username": clean, "active": True})
+
+
+def list_users() -> list[dict[str, Any]]:
+    docs = list(
+        get_db()
+        .users.find({}, {"_id": 0, "password_hash": 0})
+        .sort("username", ASCENDING)
+    )
+    for d in docs:
+        d["role"] = str(d.get("role") or "operator").lower()
+        d["active"] = bool(d.get("active", True))
+        d["godown"] = str(d.get("godown") or DEFAULT_GODOWN)
+    return docs
+
+
+def get_user_record(username: str) -> dict[str, Any] | None:
+    clean = (username or "").strip().lower()
+    if not clean:
+        return None
+    return get_db().users.find_one({"username": clean}, {"_id": 0, "password_hash": 0})
+
+
+def create_user(
+    username: str,
+    password: str,
+    role: str = "operator",
+    godown: str = DEFAULT_GODOWN,
+    actor: str = "",
+) -> dict[str, Any]:
+    clean_u = re.sub(r"\s+", "", (username or "").strip().lower())
+    if not clean_u or not re.match(r"^[a-z0-9_.-]{3,32}$", clean_u):
+        raise ValueError("Username must be 3-32 chars (letters, numbers, _, ., -).")
+    clean_role = (role or "operator").strip().lower()
+    if clean_role not in ALLOWED_ROLES:
+        raise ValueError(f"Invalid role '{role}'. Allowed: {', '.join(ALLOWED_ROLES)}.")
+    pwd_hash = hash_password(password)
+    clean_g = (godown or DEFAULT_GODOWN).strip()
+
+    db = get_db()
+    if db.users.find_one({"username": clean_u}):
+        raise ValueError(f"User '{clean_u}' already exists.")
+
+    doc = {
+        "username": clean_u,
+        "password_hash": pwd_hash,
+        "role": clean_role,
+        "godown": clean_g,
+        "active": True,
+        "created_at": _utc_now_iso(),
+        "updated_at": _utc_now_iso(),
+    }
+    db.users.insert_one(doc)
+    log_audit(actor=actor, action="create_user", meta={"username": clean_u, "role": clean_role, "godown": clean_g})
+    return {k: v for k, v in doc.items() if k not in ("_id", "password_hash")}
+
+
+def update_user(
+    username: str,
+    role: str | None = None,
+    active: bool | None = None,
+    godown: str | None = None,
+    new_password: str | None = None,
+    actor: str = "",
+) -> dict[str, Any]:
+    clean_u = (username or "").strip().lower()
+    if not clean_u:
+        raise ValueError("Username is required.")
+    db = get_db()
+    existing = db.users.find_one({"username": clean_u})
+    if not existing:
+        raise KeyError(f"User '{clean_u}' not found.")
+
+    updates: dict[str, Any] = {"updated_at": _utc_now_iso()}
+    if role is not None:
+        clean_role = role.strip().lower()
+        if clean_role not in ALLOWED_ROLES:
+            raise ValueError(f"Invalid role '{role}'.")
+        if clean_u == (actor or "").strip().lower() and clean_role != "admin":
+            raise PermissionError("You cannot demote your own admin account.")
+        updates["role"] = clean_role
+
+    if godown is not None:
+        updates["godown"] = (godown or DEFAULT_GODOWN).strip()
+
+    if active is not None:
+        next_active = bool(active)
+        if not next_active:
+            if clean_u == (actor or "").strip().lower():
+                raise PermissionError("You cannot disable your own account.")
+            if existing.get("role") == "admin":
+                other_admins = db.users.count_documents(
+                    {"role": "admin", "active": True, "username": {"$ne": clean_u}}
+                )
+                if other_admins == 0:
+                    raise PermissionError("At least one active admin must remain.")
+        updates["active"] = next_active
+
+    if new_password:
+        updates["password_hash"] = hash_password(new_password)
+
+    db.users.update_one({"username": clean_u}, {"$set": updates})
+    if updates.get("active") is False or new_password:
+        db.sessions.delete_many({"username": clean_u})
+
+    log_audit(
+        actor=actor,
+        action="update_user",
+        meta={
+            "username": clean_u,
+            "role": updates.get("role", existing.get("role")),
+            "active": updates.get("active", existing.get("active")),
+            "password_reset": bool(new_password),
+        },
+    )
+    return get_user_record(clean_u) or {"username": clean_u}
 
 
 def create_session(username: str, token: str, expires_at: float) -> None:
     get_db().sessions.insert_one(
         {
             "token": token,
-            "username": username.strip(),
+            "username": username.strip().lower(),
             "expires_at": float(expires_at),
             "created_at": time.time(),
         }

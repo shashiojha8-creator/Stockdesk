@@ -137,6 +137,16 @@ DASHBOARD_SCRIPT = """
       var periodToInput = document.getElementById("periodTo");
       var searchBox = document.getElementById("searchBox");
 
+      function populateUserGodowns() {
+        var sel = document.getElementById("usrNewGodown");
+        if (!sel) return;
+        var list = (Array.isArray(godowns) && godowns.length) ? godowns : ["Dhanbad"];
+        sel.innerHTML = list.map(function(g) {
+          return '<option value="' + escHtml(g) + '">' + escHtml(g) + '</option>';
+        }).join("");
+        if (list.indexOf(activeGodown) !== -1) sel.value = activeGodown;
+      }
+
       function renderGodownOptions() {
         if (!godownSelect) return;
         godownSelect.innerHTML = godowns.map(function(g) { return '<option value="' + escHtml(g) + '">' + escHtml(g) + '</option>'; }).join("");
@@ -144,6 +154,7 @@ DASHBOARD_SCRIPT = """
         godownSelect.value = activeGodown;
         setS("stock_godown", activeGodown);
         if (role === "operator") godownSelect.disabled = true;
+        populateUserGodowns();
       }
 
       renderGodownOptions();
@@ -165,6 +176,10 @@ DASHBOARD_SCRIPT = """
           setStatus("403: Reports sirf Admin / Manager ke liye hain", true);
           return;
         }
+        if (mode === "users" && role !== "admin") {
+          setStatus("403: User Management sirf Admin ke liye hai", true);
+          return;
+        }
         document.querySelectorAll(".tab").forEach(function(b) {
           var isMatch = b.getAttribute("data-tab") === mode;
           b.className = "secondary tab" + (isMatch ? " active" : "");
@@ -182,7 +197,178 @@ DASHBOARD_SCRIPT = """
           renderReconTable();
           refreshReconsFromServer();
         }
+        if (mode === "users") {
+          populateUserGodowns();
+          refreshUsersFromServer();
+        }
         setStatus("Ready (" + activeGodown + " | " + mode + ")", false);
+      }
+
+      // --- User Management (Admin-Only) ---
+      var usersList = [];
+      function setUserMgmtStatus(msg, isBad) {
+        var el = document.getElementById("userMgmtStatus");
+        if (!el) return;
+        el.textContent = msg;
+        el.style.color = isBad ? "#dc2626" : "var(--muted)";
+      }
+
+      function renderUsersTable() {
+        var tbody = document.getElementById("usersBody");
+        if (!tbody) return;
+        if (!usersList.length) {
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);">No users found.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = usersList.map(function(u) {
+          var uname = String(u.username || "");
+          var urole = String(u.role || "operator").toLowerCase();
+          var ugodown = String(u.godown || "Dhanbad");
+          var isActive = u.active !== false;
+          var isSelf = username && uname.toLowerCase() === username.toLowerCase();
+          return '<tr>' +
+            '<td><strong>' + escHtml(uname) + '</strong>' + (isSelf ? ' <small style="color:var(--muted);">(you)</small>' : '') + '</td>' +
+            '<td><select class="u-role" data-u="' + escHtml(uname) + '">' +
+              '<option value="operator"' + (urole === "operator" ? " selected" : "") + '>operator</option>' +
+              '<option value="manager"' + (urole === "manager" ? " selected" : "") + '>manager</option>' +
+              '<option value="admin"' + (urole === "admin" ? " selected" : "") + '>admin</option>' +
+            '</select></td>' +
+            '<td>' + escHtml(ugodown) + '</td>' +
+            '<td>' + (isActive ? '<span class="role-badge">ACTIVE</span>' : '<span class="role-badge" style="opacity:0.65;">DISABLED</span>') + '</td>' +
+            '<td>' +
+              '<button type="button" class="secondary u-reset" data-u="' + escHtml(uname) + '" style="padding:4px 8px;font-size:0.78rem;">Reset Pass</button> ' +
+              '<button type="button" class="' + (isActive ? "danger" : "secondary") + ' u-toggle" data-u="' + escHtml(uname) + '" data-next="' + (isActive ? "0" : "1") + '" style="padding:4px 8px;font-size:0.78rem;">' + (isActive ? "Disable" : "Enable") + '</button>' +
+            '</td>' +
+          '</tr>';
+        }).join("");
+      }
+
+      function refreshUsersFromServer() {
+        if (role !== "admin") return Promise.resolve();
+        return fetch("/api/users", { credentials: "same-origin", headers: authHeaders() })
+          .then(function(res) {
+            return res.json().then(function(d) { return { ok: res.ok, status: res.status, data: d }; });
+          })
+          .then(function(out) {
+            if (!out.ok) {
+              setUserMgmtStatus("Users load failed (" + out.status + "): " + (out.data && out.data.detail ? out.data.detail : "error"), true);
+              return;
+            }
+            usersList = Array.isArray(out.data && out.data.users) ? out.data.users : [];
+            renderUsersTable();
+            setUserMgmtStatus("Loaded " + usersList.length + " users.", false);
+          })
+          .catch(function() { setUserMgmtStatus("Network error while loading users.", true); });
+      }
+
+      var btnUserRefresh = document.getElementById("btnUserRefresh");
+      if (btnUserRefresh) btnUserRefresh.addEventListener("click", refreshUsersFromServer);
+
+      var btnUserAdd = document.getElementById("btnUserAdd");
+      if (btnUserAdd) {
+        btnUserAdd.addEventListener("click", function() {
+          if (role !== "admin") { setStatus("403: Sirf Admin user create kar sakta hai", true); return; }
+          var uEl = document.getElementById("usrNewName");
+          var pEl = document.getElementById("usrNewPass");
+          var rEl = document.getElementById("usrNewRole");
+          var gEl = document.getElementById("usrNewGodown");
+          var uVal = uEl ? String(uEl.value || "").trim() : "";
+          var pVal = pEl ? String(pEl.value || "") : "";
+          var rVal = rEl ? rEl.value : "operator";
+          var gVal = gEl ? gEl.value : activeGodown;
+          if (!uVal || pVal.length < 6) {
+            setUserMgmtStatus("Username aur kam se kam 6-char password daalo.", true);
+            return;
+          }
+          fetch("/api/users", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: authHeaders(),
+            body: JSON.stringify({ username: uVal, password: pVal, role: rVal, godown: gVal })
+          })
+          .then(function(res) { return res.json().then(function(d) { return { ok: res.ok, status: res.status, data: d }; }); })
+          .then(function(out) {
+            if (!out.ok) {
+              setUserMgmtStatus("Create failed (" + out.status + "): " + (out.data && out.data.detail ? out.data.detail : "error"), true);
+              return;
+            }
+            if (uEl) uEl.value = "";
+            if (pEl) pEl.value = "";
+            setUserMgmtStatus("Created user: " + uVal + " (" + rVal + ")", false);
+            refreshUsersFromServer();
+          })
+          .catch(function() { setUserMgmtStatus("Network error while creating user.", true); });
+        });
+      }
+
+      var usersBodyEl = document.getElementById("usersBody");
+      if (usersBodyEl) {
+        usersBodyEl.addEventListener("change", function(e) {
+          if (role !== "admin" || e.target.className.indexOf("u-role") === -1) return;
+          var uname = e.target.getAttribute("data-u");
+          var nextRole = e.target.value;
+          fetch("/api/users/" + encodeURIComponent(uname), {
+            method: "PATCH",
+            credentials: "same-origin",
+            headers: authHeaders(),
+            body: JSON.stringify({ role: nextRole })
+          })
+          .then(function(res) { return res.json().then(function(d) { return { ok: res.ok, status: res.status, data: d }; }); })
+          .then(function(out) {
+            if (!out.ok) {
+              setUserMgmtStatus("Role update failed (" + out.status + "): " + (out.data && out.data.detail ? out.data.detail : "error"), true);
+              refreshUsersFromServer();
+              return;
+            }
+            setUserMgmtStatus("Updated " + uname + " role to " + nextRole, false);
+            refreshUsersFromServer();
+          });
+        });
+
+        usersBodyEl.addEventListener("click", function(e) {
+          if (role !== "admin") return;
+          var uname = e.target.getAttribute("data-u");
+          if (!uname) return;
+
+          if (e.target.className.indexOf("u-reset") !== -1) {
+            var newPwd = (window.prompt("New password for " + uname + " (min 6 chars):") || "").trim();
+            if (!newPwd) return;
+            fetch("/api/users/" + encodeURIComponent(uname), {
+              method: "PATCH",
+              credentials: "same-origin",
+              headers: authHeaders(),
+              body: JSON.stringify({ new_password: newPwd })
+            })
+            .then(function(res) { return res.json().then(function(d) { return { ok: res.ok, status: res.status, data: d }; }); })
+            .then(function(out) {
+              if (!out.ok) {
+                setUserMgmtStatus("Reset failed (" + out.status + "): " + (out.data && out.data.detail ? out.data.detail : "error"), true);
+                return;
+              }
+              setUserMgmtStatus("Password reset for " + uname + " (sessions revoked).", false);
+            });
+            return;
+          }
+
+          if (e.target.className.indexOf("u-toggle") !== -1) {
+            var nextActive = e.target.getAttribute("data-next") === "1";
+            fetch("/api/users/" + encodeURIComponent(uname), {
+              method: "PATCH",
+              credentials: "same-origin",
+              headers: authHeaders(),
+              body: JSON.stringify({ active: nextActive })
+            })
+            .then(function(res) { return res.json().then(function(d) { return { ok: res.ok, status: res.status, data: d }; }); })
+            .then(function(out) {
+              if (!out.ok) {
+                setUserMgmtStatus("Status update failed (" + out.status + "): " + (out.data && out.data.detail ? out.data.detail : "error"), true);
+                return;
+              }
+              setUserMgmtStatus((nextActive ? "Enabled " : "Disabled ") + uname, false);
+              refreshUsersFromServer();
+            });
+          }
+        });
       }
 
       function getMinStock(name, rowObj) {
@@ -2194,6 +2380,7 @@ DASHBOARD_SCRIPT = """
         }
         activeGodown = nextG;
         setS("stock_godown", activeGodown);
+        populateUserGodowns();
         lookupDateValue = "";
         lookupRowsByKey = {};
         dailyRows = loadDay(activeGodown, dateInput.value);
