@@ -20,8 +20,8 @@ URI_TEMPLATE = (
 
 TRACKER: dict[str, Any] = {
     "project": "SKJ StockDesk",
-    "last_updated": "2027-01-01",
-    "latest_commit": "ed7ce82",
+    "last_updated": "2027-01-02",
+    "latest_commit": "d1fd983",
     "environment": "Android / Pydroid 3 + Termux (no laptop, mobile-first workflow)",
     "default_godown": "Dhanbad",
     "future_godowns": ["Guwahati", "Bokaro"],
@@ -68,17 +68,18 @@ TRACKER: dict[str, Any] = {
     },
     "files": {
         "main.py": (
-            "synced_2027_01_01_4a4b5eb (3-tier RBAC, /api/daily + /api/daily/save alias, "
-            "/api/stock-on-date, stock_insights enrichment, /api/party-ledger, /api/recons + 423 lock guard)"
+            "synced_2027_01_02_d1fd983 (3-tier RBAC, /api/daily + /api/daily/save alias, "
+            "/api/stock-on-date, stock_insights enrichment, /api/party-ledger, /api/recons + 423 lock guard, "
+            "BackgroundTasks alerts on /api/master & /api/daily/save)"
         ),
         "auth.py": (
             "patched_contract (role normalization, get_user_godowns(), "
             "session expiry check, pbkdf2_sha256 + sha256 compat)"
         ),
         "ui_theme.py": (
-            "synced_2026_12_31 (.desk-grid, .ledger-filter.active, "
-            ".print-modal, @media print, .mgr-admin-only RBAC CSS, "
-            "bottom-right .contact-dock / .contact-pop / .contact-toggle)"
+            "synced_2027_01_01_9ce6703 (.desk-grid, .chart-grid, .chart-card .avail-list scroll, "
+            ".ledger-filter.active, .print-modal dark-safe styles, @media print, .mgr-admin-only RBAC CSS, "
+            "mobile controls alignment, bottom-right .contact-dock / .contact-pop / .contact-toggle)"
         ),
         "ui_login.py": (
             "synced_2026_12_31 (floating bottom-right Contact Us dock with "
@@ -86,20 +87,23 @@ TRACKER: dict[str, Any] = {
             "multi-godown select, stock_token/stock_godown/stock_role storage)"
         ),
         "ui_dashboard.py": (
-            "synced_2027_01_01_4a4b5eb (Available Stock sidebar date-lookup controls "
-            "#availLookupDate, #btnAvailLookup, #btnAvailReset, #availLookupStatus + Physical Tally)"
+            "synced_2027_01_01_9ce6703 (Chart.js 4.4.1 CDN, overview charts #dashFlowChart & #dashVolumeChart, "
+            "Top Stock Snapshot, Low & Out-of-Stock Alerts, Recent Entries, Quick Entry, "
+            "Available Stock sidebar date-lookup controls + Physical Tally)"
         ),
         "ui_dashboard_ops.py": (
-            "synced_2027_01_01_ed7ce82 (stockInsightsMap, runStockDateLookup, "
-            "Cur/Date/Last available stock cards, Party Ledger, Physical Tally + 423 flow)"
+            "synced_2027_01_01_9ce6703 (dashboardReady boot guard, try/catch + Array.isArray guards in "
+            "renderOverviewCharts/renderOverviewDashboard/renderDaily/renderAvailableStock, "
+            "stockInsightsMap, runStockDateLookup, Cur/Date/Last stock cards, Party Ledger, Physical Tally + 423 flow)"
         ),
         "ui_pages.py": "legacy_reference (split into ui_login.py, ui_dashboard.py, ui_dashboard_ops.py)",
         "storage.py": (
-            "synced_2027_01_01_77b86b5_4a4b5eb (cumulative carry-forward with has_opening_seed, "
-            "get_item_stock_insights, get_stock_on_date, physical_recons CRUD)"
+            "synced_2027_01_02_d1fd983 (cumulative carry-forward with has_opening_seed, "
+            "get_item_stock_insights, get_stock_on_date, physical_recons CRUD, "
+            "send_email_alert + send_whatsapp_alert + notify_stock_event)"
         ),
         ".gitignore": "updated_2026_12_30 (ignores __pycache__/, *.pyc, .env, pwd.py, testrt.py)",
-        "tracker.py": "updated_2027_01_01_ed7ce82 (cumulative storage + Available Stock lookup synced)",
+        "tracker.py": "updated_2027_01_02_d1fd983 (real-time alert hooks & commit d1fd983 synced)",
     },
     "completed_work": [
         "Confirmed .env exists at /storage/emulated/0/Stock dhanbad/.env (Pydroid 3 file picker hides dotfiles).",
@@ -125,9 +129,15 @@ TRACKER: dict[str, Any] = {
         "Verified repo path /storage/emulated/0/Stock dhanbad_pydroid and pushed cumulative carry-forward (has_opening_seed) in storage.py to origin/main (commit 77b86b5).",
         "Added get_item_stock_insights(), get_stock_on_date(), /api/stock-on-date, and Available Stock left-panel date lookup controls across storage.py, main.py, and ui_dashboard.py (commit 4a4b5eb).",
         "Wired stockInsightsMap, runStockDateLookup(), and Cur/Date/Last stock rendering in ui_dashboard_ops.py and pushed to origin/main (commit ed7ce82).",
+        "Fixed Chart.js overview rendering crash (undefined.length), added dashboardReady boot order, safe Array.isArray/try-catch guards, theme/mobile CSS polish across ui_dashboard.py, ui_theme.py, and ui_dashboard_ops.py, verified live locally on 127.0.0.1:8000/dash, and pushed to origin/main (commit 9ce6703).",
+        "Generated Gmail 16-digit App Password, verified SMTP test via .env in Pydroid 3 (OK), wired BackgroundTasks real-time alerts in main.py + storage.py, and pushed commit d1fd983 to origin/main.",
     ],
     "pending_work": [
-        "Verify live Render redeploy of 77b86b5..ed7ce82 and test /dashboard Available Stock Cur / Date / Last rendering + /api/stock-on-date lookup + Reset.",
+        "Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and ALERT_EMAIL_TO in Render Environment and verify live alert mail on /api/master and /api/daily/save.",
+        "Decide and wire WhatsApp alert provider (Meta Cloud API vs generic webhook) for WA_WEBHOOK_URL / ALERT_WA_TO / WA_TOKEN.",
+        "Quick Entry live test on /dashboard: add IN/OUT entry and confirm Recent Entries (Today) + IN/OUT Flow Chart update immediately.",
+        "Mobile UI polish pass: tighten spacing on KPI Low / Out badge, Date input, and topbar controls on narrow screens.",
+        "Verify live Render redeploy of 77b86b5..d1fd983 and test /dashboard Available Stock Cur / Date / Last rendering + /api/stock-on-date lookup + Reset.",
         "Physical Tally UI polish (explicit Godown + Date badge inside #panel-recon top bar so reconciliation date is always clear while scrolling/approving).",
         "Physical Tally approve safety check: re-verify latest web_closing snapshot before posting MISC and surface flagged_count / misc_posted_count summary in queue cards.",
         "Physical Tally live smoke test: save pending draft with variance, test flag_only vs misc_adjust, approve as admin, confirm idempotent replay, and verify 423 locked-day force_unlock.",
@@ -159,6 +169,14 @@ TRACKER: dict[str, Any] = {
             "brand_mention": "STOCKDESK_BRAND_MENTION",
             "support_email": "STOCKDESK_SUPPORT_EMAIL",
             "support_whatsapp": "STOCKDESK_SUPPORT_WHATSAPP",
+            "smtp_host": "SMTP_HOST",
+            "smtp_port": "SMTP_PORT",
+            "smtp_user": "SMTP_USER",
+            "smtp_pass": "SMTP_PASS",
+            "alert_email_to": "ALERT_EMAIL_TO",
+            "wa_webhook_url": "WA_WEBHOOK_URL",
+            "alert_wa_to": "ALERT_WA_TO",
+            "wa_token": "WA_TOKEN",
         },
         "auth_functions": [
             "verify_password",
@@ -242,9 +260,11 @@ TRACKER: dict[str, Any] = {
     ],
     "next_steps": [
         "tracker.py run karke ENV CROSS-CHECK me OK verify karo.",
+        "Render Environment mein SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, ALERT_EMAIL_TO set karke redeploy verify karo.",
+        "Quick Entry se IN/OUT entry test karo aur confirm karo ki IN/OUT Flow chart aur Recent Entries live update hote hain.",
         "Render redeploy ke baad /dashboard pe Available Stock Cur/Date/Last + /api/stock-on-date lookup test karo.",
+        "Mobile topbar/KPI spacing aur #panel-recon ke top pe Godown + Date badge polish add karo.",
         "Physical Tally smoke test karo (pending draft, flag_only vs misc_adjust, admin approve, 423 lock check).",
-        "#panel-recon ke top pe Godown + Date badge aur approve summary polish add karo.",
         "Export Excel (.xls) aur Print Preview -> Print check karo.",
         "Phase 2 scope freeze karo: Inline Add Unit, stock_movements ledger (auto-unit + live stock hint), Daily -> Monthly -> Yearly roll-up, aur optional party/reason analytics.",
     ],
