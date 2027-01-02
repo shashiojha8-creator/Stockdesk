@@ -130,14 +130,14 @@ stock_html_str = f"""<!DOCTYPE html>
             <button type="button" class="secondary" id="btnDashGoDaily" style="padding:4px 9px;font-size:0.78rem;">Open Register</button>
           </div>
           <div class="table-wrap">
-            <table style="min-width:440px;">
+            <table style="min-width:540px;">
               <thead>
                 <tr>
                   <th style="width:72px">Time</th>
                   <th>Item</th>
-                  <th style="width:76px">Type</th>
+                  <th style="width:94px">Type</th>
                   <th class="num" style="width:82px">Qty</th>
-                  <th>Note</th>
+                  <th>Party / Bill / Note</th>
                 </tr>
               </thead>
               <tbody id="dashRecentBody"></tbody>
@@ -149,16 +149,24 @@ stock_html_str = f"""<!DOCTYPE html>
           <strong style="display:block;margin-bottom:4px;">Quick Entry</strong>
           <div class="entry-row">
             <select id="dashQuickItem" style="flex:1;min-width:150px;"></select>
-            <select id="dashQuickType" style="width:108px;">
+            <select id="dashQuickType" style="width:128px;">
               <option value="OUT">OUT (-)</option>
               <option value="IN">IN (+)</option>
+              <option value="PURCHASE">PURCHASE (+)</option>
+              <option value="SALE">SALE (-)</option>
               <option value="MISC">MISC (+/-)</option>
             </select>
           </div>
           <div class="entry-row" style="margin-top:8px;">
-            <input type="number" id="dashQuickQty" step="0.01" placeholder="Qty" style="width:105px;" />
-            <input type="number" id="dashQuickWt" step="0.001" placeholder="Wt (kg)" style="width:105px;" />
-            <input type="text" id="dashQuickNote" placeholder="Party / bill / note" style="flex:1;min-width:130px;" />
+            <input type="number" id="dashQuickQty" step="0.01" placeholder="Qty" style="width:95px;" />
+            <input type="number" id="dashQuickWt" step="0.001" placeholder="Wt (kg)" style="width:95px;" />
+            <input type="text" id="dashQuickParty" placeholder="Party name" style="flex:1;min-width:120px;" />
+            <input type="text" id="dashQuickBill" placeholder="Bill no" style="width:105px;" />
+          </div>
+          <div class="entry-row" style="margin-top:8px;">
+            <input type="number" id="dashQuickRate" step="0.01" placeholder="Rate (opt)" style="width:105px;" />
+            <input type="number" id="dashQuickAmount" step="0.01" placeholder="Amount (opt)" style="width:115px;" />
+            <input type="text" id="dashQuickNote" placeholder="Note" style="flex:1;min-width:120px;" />
           </div>
           <div class="add-row" style="margin-top:10px;align-items:center;">
             <button type="button" id="btnDashQuickAdd">+ Add Entry</button>
@@ -187,22 +195,30 @@ stock_html_str = f"""<!DOCTYPE html>
         <div class="desk-main">
           <div class="entry-card">
             <div class="entry-row">
-              <select id="entryItem" style="flex:1;min-width:160px;"></select>
-              <select id="entryType" style="width:110px;">
+              <select id="entryItem" style="flex:1;min-width:150px;"></select>
+              <select id="entryType" style="width:130px;">
                 <option value="OUT">OUT (-)</option>
                 <option value="IN">IN (+)</option>
+                <option value="PURCHASE">PURCHASE (+)</option>
+                <option value="SALE">SALE (-)</option>
                 <option value="MISC">MISC (+/-)</option>
               </select>
-              <input type="number" id="entryQty" step="0.01" placeholder="Qty" style="width:105px;" />
-              <input type="number" id="entryWt" step="0.001" placeholder="Wt (kg)" style="width:105px;" />
-              <input type="text" id="entryNote" placeholder="Party / bill / note" style="flex:1;min-width:150px;" />
+              <input type="number" id="entryQty" step="0.01" placeholder="Qty" style="width:95px;" />
+              <input type="number" id="entryWt" step="0.001" placeholder="Wt (kg)" style="width:95px;" />
+              <input type="text" id="entryParty" placeholder="Party name" style="flex:1;min-width:130px;" />
+              <input type="text" id="entryBill" placeholder="Bill no" style="width:105px;" />
+            </div>
+            <div class="entry-row" style="margin-top:8px;">
+              <input type="number" id="entryRate" step="0.01" placeholder="Rate (opt)" style="width:110px;" />
+              <input type="number" id="entryAmount" step="0.01" placeholder="Amount (opt)" style="width:120px;" />
+              <input type="text" id="entryNote" placeholder="Note" style="flex:1;min-width:150px;" />
               <button type="button" id="btnAddEntry">+ Add Entry</button>
             </div>
           </div>
 
           <div class="entry-card" id="partyLedgerCard" style="margin-bottom:12px;">
             <div class="entry-row" style="align-items:center;gap:8px;flex-wrap:wrap;">
-              <input type="text" id="partySearchInput" placeholder="Party / bill search (note only)..." style="flex:1;min-width:180px;" />
+              <input type="text" id="partySearchInput" placeholder="Party / bill / note search..." style="flex:1;min-width:180px;" />
               <select id="partyScopeSelect" style="width:125px;">
                 <option value="day">Day</option>
                 <option value="custom">Custom Period</option>
@@ -214,7 +230,7 @@ stock_html_str = f"""<!DOCTYPE html>
               <button type="button" class="secondary" id="btnPartyClear">Clear</button>
               <button type="button" class="secondary" id="btnPartyExportCsv">Export CSV</button>
             </div>
-            <div class="hint" id="partySummary" style="margin-top:8px;">Party ledger idle — note se search karo (Day / Custom / Overall).</div>
+            <div class="hint" id="partySummary" style="margin-top:8px;">Party ledger idle — party / bill / note se search karo (Day / Custom / Overall).</div>
             <div id="partyItemsStrip" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;"></div>
             <div class="table-wrap" id="partyResultWrap" style="display:none;margin-top:8px;">
               <table>
@@ -223,10 +239,12 @@ stock_html_str = f"""<!DOCTYPE html>
                     <th style="width:96px">Date</th>
                     <th style="width:68px">Time</th>
                     <th>Item</th>
-                    <th style="width:76px">Type</th>
-                    <th class="num" style="width:86px">Qty</th>
-                    <th class="num" style="width:86px">Wt (kg)</th>
-                    <th>Party / Note</th>
+                    <th style="width:96px">Type</th>
+                    <th class="num" style="width:82px">Qty</th>
+                    <th class="num" style="width:82px">Wt (kg)</th>
+                    <th>Party / Bill</th>
+                    <th style="width:175px">Rate / Amount</th>
+                    <th>Note</th>
                   </tr>
                 </thead>
                 <tbody id="partyLedgerBody"></tbody>
@@ -237,6 +255,8 @@ stock_html_str = f"""<!DOCTYPE html>
           <div class="controls" style="justify-content:space-between;margin-bottom:8px;">
             <div class="tabs" style="margin:0;">
               <button type="button" class="secondary ledger-filter active" data-filter="ALL">All Entries</button>
+              <button type="button" class="secondary ledger-filter" data-filter="PURCHASE">Purchase (+)</button>
+              <button type="button" class="secondary ledger-filter" data-filter="SALE">Sale (-)</button>
               <button type="button" class="secondary ledger-filter" data-filter="IN">Inward Ledger</button>
               <button type="button" class="secondary ledger-filter" data-filter="OUT">Outward Ledger</button>
               <button type="button" class="secondary ledger-filter" data-filter="MISC">Misc Ledger</button>
@@ -250,10 +270,12 @@ stock_html_str = f"""<!DOCTYPE html>
                 <tr>
                   <th style="width:74px">Time</th>
                   <th>Item</th>
-                  <th style="width:78px">Type</th>
-                  <th class="num" style="width:90px">Qty</th>
-                  <th class="num" style="width:90px">Wt (kg)</th>
-                  <th class="num" style="width:105px">Avail After</th>
+                  <th style="width:96px">Type</th>
+                  <th class="num" style="width:84px">Qty</th>
+                  <th class="num" style="width:84px">Wt (kg)</th>
+                  <th class="num" style="width:96px">Avail After</th>
+                  <th>Party / Bill</th>
+                  <th style="width:175px">Rate / Amount</th>
                   <th>Note</th>
                   <th style="width:58px">Del</th>
                 </tr>
@@ -285,7 +307,7 @@ stock_html_str = f"""<!DOCTYPE html>
 
           <div class="add-row">
             <button type="button" class="secondary" id="btnSyncMaster">Sync From Item Master</button>
-            <span class="hint" style="margin:0;align-self:center;">Inward/Outward Ledger sirf view filter hai; calculation ek hi ledger se hoti hai.</span>
+            <span class="hint" style="margin:0;align-self:center;">PURCHASE/IN stock badhate hain, SALE/OUT ghataate hain; calculation ek hi ledger se hoti hai.</span>
           </div>
         </div>
       </div>

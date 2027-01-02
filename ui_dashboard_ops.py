@@ -137,6 +137,10 @@ DASHBOARD_SCRIPT = """
       var periodToInput = document.getElementById("periodTo");
       var searchBox = document.getElementById("searchBox");
 
+      function getActiveDate() {
+        return (dateInput && dateInput.value) ? dateInput.value : today;
+      }
+
       function populateUserGodowns() {
         var sel = document.getElementById("usrNewGodown");
         if (!sel) return;
@@ -503,8 +507,8 @@ DASHBOARD_SCRIPT = """
         setS(ledgerKey(g, d), JSON.stringify(Array.isArray(arr) ? arr : []));
       }
 
-      var dailyRows = loadDay(activeGodown, dateInput ? dateInput.value : today);
-      var ledgerEntries = loadLedger(activeGodown, dateInput ? dateInput.value : today);
+      var dailyRows = loadDay(activeGodown, getActiveDate());
+      var ledgerEntries = loadLedger(activeGodown, getActiveDate());
       var ledgerFilter = "ALL";
       var stockInsightsMap = {};
       var lookupDateValue = "";
@@ -524,7 +528,7 @@ DASHBOARD_SCRIPT = """
         for (var i = entries.length - 1; i >= 0; i--) {
           var e = entries[i];
           if (e && itemKey(e.name) === k) {
-            var edt = e.date || fallbackDate || (dateInput ? dateInput.value : "-") || "-";
+            var edt = e.date || fallbackDate || getActiveDate() || "-";
             var etm = e.time ? (" " + e.time) : "";
             var etp = e.type ? (" " + e.type) : "";
             return "Last: " + edt + etm + etp;
@@ -578,7 +582,7 @@ DASHBOARD_SCRIPT = """
       }
 
       function applyCarryFromRows(prevRows, prevDateLabel) {
-        var targetDate = dateInput.value;
+        var targetDate = getActiveDate();
         var map = {};
         (prevRows || []).forEach(function(r) { map[itemKey(r.name)] = r; });
         var prevCum = getCumulativeBeforeDate(activeGodown, targetDate);
@@ -796,7 +800,7 @@ DASHBOARD_SCRIPT = """
           if (adj <= 0) neg++;
           else if (adj <= getMinStock(r.name, r)) low++;
         });
-        var dVal = dateInput ? dateInput.value : today;
+        var dVal = getActiveDate();
         var lockTag = isDayLocked(activeGodown, dVal) ? "LOCKED" : "OPEN";
         var miscSign = miscSum > 0 ? "+" : "";
         var masterCount = (Array.isArray(masterItems) ? masterItems.length : 0) || (Array.isArray(dailyRows) ? dailyRows.length : 0);
@@ -836,7 +840,7 @@ DASHBOARD_SCRIPT = """
           return !q || itemKey(r.name).indexOf(q) !== -1;
         });
         if (cnt) cnt.textContent = filtered.length + " items";
-        var dVal = dateInput ? dateInput.value : today;
+        var dVal = getActiveDate();
         if (statusEl) {
           if (lookupDateValue) {
             statusEl.textContent = "Lookup Date: " + lookupDateValue + " (vs Cur & " + dVal + ")";
@@ -1093,7 +1097,7 @@ DASHBOARD_SCRIPT = """
         var qRaw = partySearchInput ? String(partySearchInput.value || "").trim() : "";
         var qLower = qRaw.toLowerCase();
         var scope = partyScopeSelect ? partyScopeSelect.value : "overall";
-        var dCur = dateInput.value;
+        var dCur = getActiveDate();
         var fDate = partyFromDate ? String(partyFromDate.value || "").trim() : "";
         var tDate = partyToDate ? String(partyToDate.value || "").trim() : "";
 
@@ -1183,11 +1187,11 @@ DASHBOARD_SCRIPT = """
         tbody.innerHTML = reconDraftLines.map(function(ln, idx) {
           var diff = Number((Number(ln.physical_qty || 0) - Number(ln.web_closing || 0)).toFixed(3));
           var diffSign = diff > 0 ? "+" : "";
-          return '<tr>' +
+          return '<tr data-r-idx="' + idx + '">' +
             '<td>' + escHtml(ln.name) + '</td>' +
             '<td class="num">' + Number(ln.web_closing || 0).toFixed(2) + '</td>' +
             '<td><input class="num r-phy" data-i="' + idx + '" type="number" step="0.01" value="' + Number(ln.physical_qty || 0) + '" /></td>' +
-            '<td class="num ' + (diff !== 0 ? "neg" : "") + '">' + diffSign + diff.toFixed(2) + '</td>' +
+            '<td class="num r-diff ' + (diff !== 0 ? "neg" : "") + '">' + diffSign + diff.toFixed(2) + '</td>' +
             '<td><select class="r-res" data-i="' + idx + '">' +
               '<option value="misc_adjust"' + (ln.resolution === "misc_adjust" ? " selected" : "") + '>MISC Adjust</option>' +
               '<option value="flag_only"' + (ln.resolution === "flag_only" ? " selected" : "") + '>Flag Only (Bug)</option>' +
@@ -1196,6 +1200,18 @@ DASHBOARD_SCRIPT = """
             '<td>' + escHtml(ln.unit || "pcs") + '</td>' +
           '</tr>';
         }).join("");
+      }
+
+      function updateReconDiffCell(idx) {
+        var ln = reconDraftLines[idx];
+        var tbody = document.getElementById("reconBody");
+        if (!ln || !tbody) return;
+        var cell = tbody.querySelector('tr[data-r-idx="' + idx + '"] .r-diff');
+        if (!cell) return;
+        var diff = Number((Number(ln.physical_qty || 0) - Number(ln.web_closing || 0)).toFixed(3));
+        var diffSign = diff > 0 ? "+" : "";
+        cell.textContent = diffSign + diff.toFixed(2);
+        cell.className = "num r-diff" + (diff !== 0 ? " neg" : "");
       }
 
       function renderReconQueue() {
@@ -1227,7 +1243,7 @@ DASHBOARD_SCRIPT = """
         var statusFilter = document.getElementById("reconStatusFilter");
         var stVal = statusFilter ? statusFilter.value : "";
         var url = "/api/recons?godown=" + encodeURIComponent(activeGodown) +
-          "&date=" + encodeURIComponent(dateInput.value) +
+          "&date=" + encodeURIComponent(getActiveDate()) +
           (stVal ? ("&status=" + encodeURIComponent(stVal)) : "");
         return fetch(url, { credentials: "same-origin", headers: authHeaders() })
           .then(function(res) { return res.ok ? res.json() : null; })
@@ -1247,7 +1263,7 @@ DASHBOARD_SCRIPT = """
           if (e.target.className.indexOf("r-phy") !== -1) {
             var v = parseFloat(e.target.value);
             reconDraftLines[idx].physical_qty = isNaN(v) ? 0 : v;
-            renderReconTable();
+            updateReconDiffCell(idx);
           }
         });
         reconBodyEl.addEventListener("change", function(e) {
@@ -1270,7 +1286,7 @@ DASHBOARD_SCRIPT = """
             headers: authHeaders(),
             body: JSON.stringify({
               godown: activeGodown,
-              date: dateInput.value,
+              date: getActiveDate(),
               status: "pending",
               note: noteVal,
               lines: reconDraftLines
@@ -1328,7 +1344,7 @@ DASHBOARD_SCRIPT = """
             }
             setStatus("Recon " + recId + " " + (isApprove ? "APPROVED (MISC synced)" : "REJECTED"), false);
             refreshReconsFromServer();
-            refreshFromServer(activeGodown, dateInput.value).then(function() { initReconDraftFromDaily(); renderReconTable(); });
+            refreshFromServer(activeGodown, getActiveDate()).then(function() { initReconDraftFromDaily(); renderReconTable(); });
           })
           .catch(function() { setStatus("Recon action network error", true); });
         });
@@ -1484,7 +1500,7 @@ DASHBOARD_SCRIPT = """
         });
 
         dailyRows = cleanDaily;
-        setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
+        setS(dayKey(activeGodown, getActiveDate()), JSON.stringify(dailyRows));
         renderMaster();
         renderDaily();
         return { added: added, updated: updated };
@@ -1901,8 +1917,9 @@ DASHBOARD_SCRIPT = """
       }
 
       function appendLedgerEntry(name, type, qty, wt, note, statusElId) {
-        if (isDayLocked(activeGodown, dateInput.value) && role !== "admin") {
-          setStatus("423: Day locked hai (" + dateInput.value + ")", true);
+        var curDate = getActiveDate();
+        if (isDayLocked(activeGodown, curDate) && role !== "admin") {
+          setStatus("423: Day locked hai (" + curDate + ")", true);
           return false;
         }
         var cleanName = normItemName(name || "");
@@ -1926,6 +1943,7 @@ DASHBOARD_SCRIPT = """
         var nowTime = new Date().toTimeString().slice(0, 5);
         ledgerEntries.push({
           id: Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+          date: curDate,
           time: nowTime,
           name: cleanName,
           type: cleanType,
@@ -1933,9 +1951,9 @@ DASHBOARD_SCRIPT = """
           sub_wt: isNaN(numWt) ? 0 : numWt,
           note: cleanNote
         });
-        saveLedger(activeGodown, dateInput.value, ledgerEntries);
+        saveLedger(activeGodown, curDate, ledgerEntries);
         recomputeDailyFromLedger();
-        setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
+        setS(dayKey(activeGodown, curDate), JSON.stringify(dailyRows));
         renderDaily();
         var msg = "Entry added: " + cleanType + " " + cleanName;
         setStatus(msg, false);
@@ -1997,18 +2015,23 @@ DASHBOARD_SCRIPT = """
       var btnAddEntry = document.getElementById("btnAddEntry");
       if (btnAddEntry) {
         btnAddEntry.addEventListener("click", function() {
+          var itemEl = document.getElementById("entryItem");
+          var typeEl = document.getElementById("entryType");
+          var qtyEl = document.getElementById("entryQty");
+          var wtEl = document.getElementById("entryWt");
+          var noteEl = document.getElementById("entryNote");
           var ok = appendLedgerEntry(
-            document.getElementById("entryItem").value,
-            document.getElementById("entryType").value,
-            document.getElementById("entryQty").value,
-            document.getElementById("entryWt").value,
-            document.getElementById("entryNote").value,
+            itemEl ? itemEl.value : "",
+            typeEl ? typeEl.value : "OUT",
+            qtyEl ? qtyEl.value : "",
+            wtEl ? wtEl.value : "",
+            noteEl ? noteEl.value : "",
             ""
           );
           if (ok) {
-            document.getElementById("entryQty").value = "";
-            document.getElementById("entryWt").value = "";
-            document.getElementById("entryNote").value = "";
+            if (qtyEl) qtyEl.value = "";
+            if (wtEl) wtEl.value = "";
+            if (noteEl) noteEl.value = "";
           }
         });
       }
@@ -2019,10 +2042,11 @@ DASHBOARD_SCRIPT = """
           if (e.target.className.indexOf("l-del") === -1) return;
           var idx = Number(e.target.getAttribute("data-i"));
           if (isNaN(idx) || !ledgerEntries[idx]) return;
+          var curDate = getActiveDate();
           ledgerEntries.splice(idx, 1);
-          saveLedger(activeGodown, dateInput.value, ledgerEntries);
+          saveLedger(activeGodown, curDate, ledgerEntries);
           recomputeDailyFromLedger();
-          setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
+          setS(dayKey(activeGodown, curDate), JSON.stringify(dailyRows));
           renderDaily();
           setStatus("Entry removed", false);
         });
@@ -2033,19 +2057,21 @@ DASHBOARD_SCRIPT = """
         btnAddMaster.addEventListener("click", function() {
           if (role === "operator") { setStatus("403: Operator Item Master add nahi kar sakta", true); return; }
           var nameEl = document.getElementById("masterName");
-          var name = normItemName(nameEl.value);
+          var name = normItemName(nameEl ? nameEl.value : "");
           if (!name) { setStatus("Item naam daalo", true); return; }
-          var unitVal = document.getElementById("masterUnit").value;
-          var unit = normUnit(unitVal === "__custom__" ? document.getElementById("masterUnitCustom").value : unitVal);
+          var unitVal = masterUnitSel ? masterUnitSel.value : "pcs";
+          var unit = normUnit(unitVal === "__custom__" ? (masterUnitCustom ? masterUnitCustom.value : "") : unitVal);
           if (!unit) { setStatus("Custom unit daalo", true); return; }
-          var minRaw = document.getElementById("masterMinStock").value;
+          var minEl = document.getElementById("masterMinStock");
+          var minRaw = minEl ? minEl.value : "";
           var minStock = (minRaw !== "" && !isNaN(Number(minRaw))) ? Math.max(0, Number(minRaw)) : DEFAULT_MIN_STOCK;
-          var note = (document.getElementById("masterNote").value || "").trim();
+          var noteEl = document.getElementById("masterNote");
+          var note = noteEl ? String(noteEl.value || "").trim() : "";
 
           var stats = mergeMasterList([{ name: name, unit: unit, min_stock: minStock, sub_wt: 0, note: note }], true);
-          nameEl.value = "";
-          document.getElementById("masterNote").value = "";
-          document.getElementById("masterMinStock").value = "";
+          if (nameEl) nameEl.value = "";
+          if (noteEl) noteEl.value = "";
+          if (minEl) minEl.value = "";
           if (masterUnitCustom) { masterUnitCustom.value = ""; masterUnitCustom.style.display = "none"; }
           if (masterUnitSel) masterUnitSel.value = "pcs";
 
@@ -2134,119 +2160,131 @@ DASHBOARD_SCRIPT = """
         });
       }
 
-      document.getElementById("dailyBody").addEventListener("change", function(e) {
-        var i = Number(e.target.getAttribute("data-i"));
-        if (isNaN(i) || !dailyRows[i]) return;
-        if (e.target.className.indexOf("d-open") !== -1) dailyRows[i].opening = parseFloat(e.target.value || 0);
-        if (e.target.className.indexOf("d-in") !== -1) dailyRows[i].inward = parseFloat(e.target.value || 0);
-        if (e.target.className.indexOf("d-out") !== -1) dailyRows[i].outward = parseFloat(e.target.value || 0);
-        if (e.target.className.indexOf("d-misc") !== -1) {
-          var mv = parseFloat(e.target.value || 0);
-          dailyRows[i].misc_qty = isNaN(mv) ? 0 : mv;
-        }
-        if (e.target.className.indexOf("d-wt") !== -1) dailyRows[i].sub_wt = parseFloat(e.target.value || 0);
-        if (e.target.className.indexOf("d-note") !== -1) dailyRows[i].note = e.target.value;
-        setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
-        renderDaily();
-      });
-
-      document.getElementById("dailyBody").addEventListener("click", function(e) {
-        if (role === "operator" || e.target.className.indexOf("d-del") === -1) return;
-        var i = Number(e.target.getAttribute("data-i"));
-        dailyRows.splice(i, 1);
-        setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
-        renderDaily();
-      });
-
-      document.getElementById("btnSyncMaster").addEventListener("click", function() {
-        refreshMasterFromServer(activeGodown).then(function() {
-          var map = {};
-          dailyRows.forEach(function(r) { map[itemKey(r.name)] = r; });
-          dailyRows = masterItems.map(function(m) {
-            var ms = (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK;
-            var ex = map[itemKey(m.name)];
-            if (ex) return Object.assign({}, ex, { min_stock: ms });
-            return { name: m.name, unit: m.unit || "pcs", min_stock: ms, opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: m.note || "", misc: "" };
-          });
-          recomputeDailyFromLedger();
-          setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
+      var dailyBodyEl = document.getElementById("dailyBody");
+      if (dailyBodyEl) {
+        dailyBodyEl.addEventListener("change", function(e) {
+          var i = Number(e.target.getAttribute("data-i"));
+          if (isNaN(i) || !dailyRows[i]) return;
+          if (e.target.className.indexOf("d-open") !== -1) dailyRows[i].opening = parseFloat(e.target.value || 0);
+          if (e.target.className.indexOf("d-in") !== -1) dailyRows[i].inward = parseFloat(e.target.value || 0);
+          if (e.target.className.indexOf("d-out") !== -1) dailyRows[i].outward = parseFloat(e.target.value || 0);
+          if (e.target.className.indexOf("d-misc") !== -1) {
+            var mv = parseFloat(e.target.value || 0);
+            dailyRows[i].misc_qty = isNaN(mv) ? 0 : mv;
+          }
+          if (e.target.className.indexOf("d-wt") !== -1) dailyRows[i].sub_wt = parseFloat(e.target.value || 0);
+          if (e.target.className.indexOf("d-note") !== -1) dailyRows[i].note = e.target.value;
+          setS(dayKey(activeGodown, getActiveDate()), JSON.stringify(dailyRows));
           renderDaily();
-          setStatus("Synced from Item Master (Cloud)", false);
         });
-      });
 
-      document.getElementById("btnCarry").addEventListener("click", function() {
-        var targetDate = dateInput.value;
-        var prev = prevDay(activeGodown, targetDate);
-        if (prev && prev.rows && prev.rows.length) {
-          applyCarryFromRows(prev.rows, prev.date);
-          return;
-        }
-        fetchLatestPrevDayFromServer(activeGodown, targetDate).then(function(srvPrev) {
-          if (!srvPrev || !srvPrev.rows || !srvPrev.rows.length) {
-            setStatus("Pichle saved din ka data nahi mila", true);
+        dailyBodyEl.addEventListener("click", function(e) {
+          if (role === "operator" || e.target.className.indexOf("d-del") === -1) return;
+          var i = Number(e.target.getAttribute("data-i"));
+          dailyRows.splice(i, 1);
+          setS(dayKey(activeGodown, getActiveDate()), JSON.stringify(dailyRows));
+          renderDaily();
+        });
+      }
+
+      var btnSyncMaster = document.getElementById("btnSyncMaster");
+      if (btnSyncMaster) {
+        btnSyncMaster.addEventListener("click", function() {
+          refreshMasterFromServer(activeGodown).then(function() {
+            var map = {};
+            dailyRows.forEach(function(r) { map[itemKey(r.name)] = r; });
+            dailyRows = masterItems.map(function(m) {
+              var ms = (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK;
+              var ex = map[itemKey(m.name)];
+              if (ex) return Object.assign({}, ex, { min_stock: ms });
+              return { name: m.name, unit: m.unit || "pcs", min_stock: ms, opening: 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: m.note || "", misc: "" };
+            });
+            recomputeDailyFromLedger();
+            setS(dayKey(activeGodown, getActiveDate()), JSON.stringify(dailyRows));
+            renderDaily();
+            setStatus("Synced from Item Master (Cloud)", false);
+          });
+        });
+      }
+
+      var btnCarry = document.getElementById("btnCarry");
+      if (btnCarry) {
+        btnCarry.addEventListener("click", function() {
+          var targetDate = getActiveDate();
+          var prev = prevDay(activeGodown, targetDate);
+          if (prev && prev.rows && prev.rows.length) {
+            applyCarryFromRows(prev.rows, prev.date);
             return;
           }
-          applyCarryFromRows(srvPrev.rows, srvPrev.date);
+          fetchLatestPrevDayFromServer(activeGodown, targetDate).then(function(srvPrev) {
+            if (!srvPrev || !srvPrev.rows || !srvPrev.rows.length) {
+              setStatus("Pichle saved din ka data nahi mila", true);
+              return;
+            }
+            applyCarryFromRows(srvPrev.rows, srvPrev.date);
+          });
         });
-      });
+      }
 
-      document.getElementById("btnSaveDate").addEventListener("click", function() {
-        var btn = this;
-        var targetDate = dateInput.value;
-        var locked = isDayLocked(activeGodown, targetDate);
-        var forceUnlock = false;
-        if (locked) {
-          if (role !== "admin") {
-            setStatus("423: Day locked hai (" + targetDate + "). Sirf Admin force_unlock kar sakta hai.", true);
+      var btnSaveDate = document.getElementById("btnSaveDate");
+      if (btnSaveDate) {
+        btnSaveDate.addEventListener("click", function() {
+          var btn = this;
+          var targetDate = getActiveDate();
+          var locked = isDayLocked(activeGodown, targetDate);
+          var forceUnlock = false;
+          if (locked) {
+            if (role !== "admin") {
+              setStatus("423: Day locked hai (" + targetDate + "). Sirf Admin force_unlock kar sakta hai.", true);
+              return;
+            }
+            forceUnlock = window.confirm("Day " + targetDate + " locked hai. Force unlock karke save karna hai?");
+            if (!forceUnlock) { setStatus("Save cancelled (day locked)", true); return; }
+          }
+          var miscMissingNote = dailyRows.some(function(r) {
+            return parseMiscNum(r) !== 0 && !String(r.note || "").trim();
+          });
+          if (role === "operator" && miscMissingNote) {
+            setStatus("Misc (+/-) non-zero hone par Note / reason zaroori hai", true);
             return;
           }
-          forceUnlock = window.confirm("Day " + targetDate + " locked hai. Force unlock karke save karna hai?");
-          if (!forceUnlock) { setStatus("Save cancelled (day locked)", true); return; }
-        }
-        var miscMissingNote = dailyRows.some(function(r) {
-          return parseMiscNum(r) !== 0 && !String(r.note || "").trim();
-        });
-        if (role === "operator" && miscMissingNote) {
-          setStatus("Misc (+/-) non-zero hone par Note / reason zaroori hai", true);
-          return;
-        }
-        var hasMiscEntry = ledgerEntries.some(function(e) {
-          return String(e.type || "").toUpperCase() === "MISC" && Number(e.qty || 0) !== 0;
-        });
-        var miscReason = "";
-        if (role === "operator" && (miscMissingNote || hasMiscEntry)) {
-          miscReason = (window.prompt("MISC adjustment ke liye mandatory reason daalo:") || "").trim();
-          if (!miscReason) { setStatus("MISC save ke liye reason zaroori hai", true); return; }
-          dailyRows.forEach(function(r) { r.misc = miscReason; });
-        }
-        setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
-        saveLedger(activeGodown, targetDate, ledgerEntries);
-
-        btn.disabled = true;
-        btn.textContent = "Saving...";
-        setStatus("Saving " + activeGodown + " (" + targetDate + ")...", false);
-
-        var nextLocked = forceUnlock ? false : locked;
-        syncDailyToServer(targetDate, nextLocked, forceUnlock, miscReason).then(function(res) {
-          if (res && res.ok) {
-            if (forceUnlock) setS(lockKey(activeGodown, targetDate), "0");
-            renderKPIs();
-            var t = new Date().toTimeString().slice(0, 8);
-            var tag = (res.data && (res.data.storage || res.data.status)) ? (" [" + (res.data.storage || res.data.status) + "]") : "";
-            setStatus("Saved to server: " + activeGodown + " (" + targetDate + ") @ " + t + tag, false);
+          var hasMiscEntry = ledgerEntries.some(function(e) {
+            return String(e.type || "").toUpperCase() === "MISC" && Number(e.qty || 0) !== 0;
+          });
+          var miscReason = "";
+          if (role === "operator" && (miscMissingNote || hasMiscEntry)) {
+            miscReason = (window.prompt("MISC adjustment ke liye mandatory reason daalo:") || "").trim();
+            if (!miscReason) { setStatus("MISC save ke liye reason zaroori hai", true); return; }
+            dailyRows.forEach(function(r) { r.misc = miscReason; });
           }
-        }).finally(function() {
-          btn.disabled = false;
-          btn.textContent = "Save Date";
+          setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
+          saveLedger(activeGodown, targetDate, ledgerEntries);
+
+          btn.disabled = true;
+          btn.textContent = "Saving...";
+          setStatus("Saving " + activeGodown + " (" + targetDate + ")...", false);
+
+          var nextLocked = forceUnlock ? false : locked;
+          syncDailyToServer(targetDate, nextLocked, forceUnlock, miscReason).then(function(res) {
+            if (res && res.ok) {
+              if (forceUnlock) setS(lockKey(activeGodown, targetDate), "0");
+              renderKPIs();
+              var t = new Date().toTimeString().slice(0, 8);
+              var tag = (res.data && (res.data.storage || res.data.status)) ? (" [" + (res.data.storage || res.data.status) + "]") : "";
+              setStatus("Saved to server: " + activeGodown + " (" + targetDate + ") @ " + t + tag, false);
+            }
+          }).finally(function() {
+            btn.disabled = false;
+            btn.textContent = "Save Date";
+          });
         });
-      });
+      }
 
       var btnLockDay = document.getElementById("btnLockDay");
       if (btnLockDay) {
         btnLockDay.addEventListener("click", function() {
           if (role !== "admin" && role !== "manager") { setStatus("403: Sirf Admin / Manager Day Lock kar sakta hai", true); return; }
-          var targetDate = dateInput.value;
+          var targetDate = getActiveDate();
           setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
           syncDailyToServer(targetDate, true, false, "").then(function(res) {
             if (res && res.ok) {
@@ -2262,7 +2300,7 @@ DASHBOARD_SCRIPT = """
       if (btnForceUnlock) {
         btnForceUnlock.addEventListener("click", function() {
           if (role !== "admin") { setStatus("403: Sirf Admin Force Unlock kar sakta hai", true); return; }
-          var targetDate = dateInput.value;
+          var targetDate = getActiveDate();
           if (!window.confirm("Force unlock " + activeGodown + " (" + targetDate + ")?")) return;
           setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
           syncDailyToServer(targetDate, false, true, "").then(function(res) {
@@ -2275,22 +2313,25 @@ DASHBOARD_SCRIPT = """
         });
       }
 
-      document.getElementById("btnExportDaily").addEventListener("click", function() {
-        var d = getDailyExportData();
-        var lines = [d.headers.join(",")];
-        d.rows.forEach(function(r) {
-          lines.push('"' + r[0] + '",' + r[1] + ',"' + r[2] + '",' + r[3] + ',' + r[4] + ',' + r[5] + ',' + r[6] + ',' + r[7] + ',' + r[8] + ',"' + r[9] + '",' + r[10]);
+      var btnExportDaily = document.getElementById("btnExportDaily");
+      if (btnExportDaily) {
+        btnExportDaily.addEventListener("click", function() {
+          var d = getDailyExportData();
+          var lines = [d.headers.join(",")];
+          d.rows.forEach(function(r) {
+            lines.push('"' + r[0] + '",' + r[1] + ',"' + r[2] + '",' + r[3] + ',' + r[4] + ',' + r[5] + ',' + r[6] + ',' + r[7] + ',' + r[8] + ',"' + r[9] + '",' + r[10]);
+          });
+          downloadCSV("stock_" + activeGodown + "_" + getActiveDate() + ".csv", lines);
         });
-        downloadCSV("stock_" + activeGodown + "_" + dateInput.value + ".csv", lines);
-      });
+      }
 
       var btnExportExcel = document.getElementById("btnExportExcel");
       if (btnExportExcel) {
         btnExportExcel.addEventListener("click", function() {
           var d = getDailyExportData();
           downloadExcel(
-            "stock_" + activeGodown + "_" + dateInput.value + ".xls",
-            "SKJ StockDesk Daily - " + activeGodown + " (" + dateInput.value + ")",
+            "stock_" + activeGodown + "_" + getActiveDate() + ".xls",
+            "SKJ StockDesk Daily - " + activeGodown + " (" + getActiveDate() + ")",
             d.headers, d.rows
           );
         });
@@ -2302,7 +2343,7 @@ DASHBOARD_SCRIPT = """
           var d = getDailyExportData();
           openPrintPreview(
             "Daily Register - " + activeGodown,
-            "Date: " + dateInput.value + " | Role: " + role.toUpperCase(),
+            "Date: " + getActiveDate() + " | Role: " + role.toUpperCase(),
             d.headers, d.rows
           );
         });
@@ -2358,78 +2399,90 @@ DASHBOARD_SCRIPT = """
         });
       }
 
-      document.getElementById("btnLogout").addEventListener("click", function() {
-        fetch("/api/logout", { method: "POST", credentials: "same-origin", headers: authHeaders() })
-          .catch(function() {})
-          .finally(function() {
-            delS("stock_token"); delS("stock_role"); delS("stock_godown"); delS("stock_user");
-            document.cookie = "stock_token=; path=/; max-age=0; SameSite=Lax";
-            document.cookie = "stock_role=; path=/; max-age=0; SameSite=Lax";
-            document.cookie = "stock_godown=; path=/; max-age=0; SameSite=Lax";
-            document.cookie = "stock_user=; path=/; max-age=0; SameSite=Lax";
-            window.location.replace("/login");
-          });
-      });
+      var btnLogout = document.getElementById("btnLogout");
+      if (btnLogout) {
+        btnLogout.addEventListener("click", function() {
+          fetch("/api/logout", { method: "POST", credentials: "same-origin", headers: authHeaders() })
+            .catch(function() {})
+            .finally(function() {
+              delS("stock_token"); delS("stock_role"); delS("stock_godown"); delS("stock_user");
+              document.cookie = "stock_token=; path=/; max-age=0; SameSite=Lax";
+              document.cookie = "stock_role=; path=/; max-age=0; SameSite=Lax";
+              document.cookie = "stock_godown=; path=/; max-age=0; SameSite=Lax";
+              document.cookie = "stock_user=; path=/; max-age=0; SameSite=Lax";
+              window.location.replace("/login");
+            });
+        });
+      }
 
-      godownSelect.addEventListener("change", function() {
-        var nextG = godownSelect.value;
-        if (role !== "admin" && lockedGodown && nextG !== lockedGodown) {
-          godownSelect.value = activeGodown;
-          setStatus("403: Assigned godown locked hai (" + lockedGodown + ")", true);
-          return;
-        }
-        activeGodown = nextG;
-        setS("stock_godown", activeGodown);
-        populateUserGodowns();
-        lookupDateValue = "";
-        lookupRowsByKey = {};
-        dailyRows = loadDay(activeGodown, dateInput.value);
-        ledgerEntries = loadLedger(activeGodown, dateInput.value);
-        renderDaily();
-        initReconDraftFromDaily();
-        renderReconTable();
-        refreshMasterFromServer(activeGodown).then(function() {
-          refreshFromServer(activeGodown, dateInput.value).then(function() {
+      if (godownSelect) {
+        godownSelect.addEventListener("change", function() {
+          var nextG = godownSelect.value;
+          if (role !== "admin" && lockedGodown && nextG !== lockedGodown) {
+            godownSelect.value = activeGodown;
+            setStatus("403: Assigned godown locked hai (" + lockedGodown + ")", true);
+            return;
+          }
+          activeGodown = nextG;
+          setS("stock_godown", activeGodown);
+          populateUserGodowns();
+          lookupDateValue = "";
+          lookupRowsByKey = {};
+          var dCur = getActiveDate();
+          dailyRows = loadDay(activeGodown, dCur);
+          ledgerEntries = loadLedger(activeGodown, dCur);
+          renderDaily();
+          initReconDraftFromDaily();
+          renderReconTable();
+          refreshMasterFromServer(activeGodown).then(function() {
+            refreshFromServer(activeGodown, dCur).then(function() {
+              initReconDraftFromDaily();
+              renderReconTable();
+              refreshReconsFromServer();
+            });
+          });
+        });
+      }
+
+      if (dateInput) {
+        dateInput.addEventListener("change", function() {
+          lookupDateValue = "";
+          lookupRowsByKey = {};
+          var dCur = getActiveDate();
+          dailyRows = loadDay(activeGodown, dCur);
+          ledgerEntries = loadLedger(activeGodown, dCur);
+          renderDaily();
+          initReconDraftFromDaily();
+          renderReconTable();
+          refreshFromServer(activeGodown, dCur).then(function() {
             initReconDraftFromDaily();
             renderReconTable();
             refreshReconsFromServer();
           });
         });
-      });
-      dateInput.addEventListener("change", function() {
-        lookupDateValue = "";
-        lookupRowsByKey = {};
-        dailyRows = loadDay(activeGodown, dateInput.value);
-        ledgerEntries = loadLedger(activeGodown, dateInput.value);
-        renderDaily();
-        initReconDraftFromDaily();
-        renderReconTable();
-        refreshFromServer(activeGodown, dateInput.value).then(function() {
-          initReconDraftFromDaily();
-          renderReconTable();
-          refreshReconsFromServer();
-        });
-      });
+      }
+
       if (monthPicker) monthPicker.addEventListener("change", function() { renderReport("monthly"); });
       if (yearPicker) yearPicker.addEventListener("change", function() { renderReport("yearly"); });
       if (periodFromInput) periodFromInput.addEventListener("change", function() { renderReport("period"); });
       if (periodToInput) periodToInput.addEventListener("change", function() { renderReport("period"); });
-      searchBox.addEventListener("input", renderDaily);
+      if (searchBox) searchBox.addEventListener("input", renderDaily);
 
       dashboardReady = true;
       renderMaster();
       renderDaily();
       initReconDraftFromDaily();
       renderReconTable();
+      var initDate = getActiveDate();
       refreshGodownsFromServer().then(function() {
         return refreshMasterFromServer(activeGodown);
       }).then(function() {
-        return refreshFromServer(activeGodown, dateInput.value);
+        return refreshFromServer(activeGodown, initDate);
       }).then(function() {
         initReconDraftFromDaily();
         renderReconTable();
         refreshReconsFromServer();
       });
-      setStatus("Ready (" + activeGodown + " | " + dateInput.value + ")", false);
+      setStatus("Ready (" + activeGodown + " | " + initDate + ")", false);
     })();
 """

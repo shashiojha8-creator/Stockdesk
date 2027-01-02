@@ -114,9 +114,13 @@ class LedgerEntryPayload(BaseModel):
     id: str = ""
     time: str = ""
     name: str
-    type: Literal["IN", "OUT", "MISC"] = "OUT"
+    type: Literal["IN", "OUT", "MISC", "PURCHASE", "SALE"] = "OUT"
     qty: float = 0.0
     sub_wt: float = 0.0
+    party_name: str = ""
+    bill_no: str = ""
+    rate: float | None = None
+    amount: float | None = None
     note: str = ""
 
 

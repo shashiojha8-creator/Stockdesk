@@ -7,6 +7,7 @@ No automatic local fallback (prevents split-brain/data drift).
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import re
 import time
@@ -23,6 +24,8 @@ DEFAULT_GODOWN = "Dhanbad"
 INITIAL_GODOWNS = ["Dhanbad", "Guwahati", "Bokaro"]
 DEFAULT_DNS_SERVERS = ["8.8.8.8", "1.1.1.1"]
 ALLOWED_ROLES = ("admin", "manager", "operator")
+ALLOWED_LEDGER_TYPES = ("IN", "OUT", "MISC", "PURCHASE", "SALE")
+RATE_AMOUNT_MISSING_LABEL = "Rate / Amount not added"
 
 DEFAULT_SEED_USERS: dict[str, str] = {
     "admin": hashlib.sha256("stock123".encode("utf-8")).hexdigest(),
@@ -147,11 +150,54 @@ def _norm_unit(val: Any) -> str:
 
 
 def _safe_float(val: Any, default: float = 0.0) -> float:
+    if val is None or isinstance(val, bool) or str(val).strip() == "":
+        return default
     try:
         num = float(val)
-        return default if num != num else round(num, 3)
+        if not math.isfinite(num):
+            return default
+        return round(num, 3)
     except (TypeError, ValueError):
         return default
+
+
+def _parse_optional_float(val: Any) -> float | None:
+    if val is None or isinstance(val, bool) or str(val).strip() == "":
+        return None
+    try:
+        num = float(val)
+        if not math.isfinite(num):
+            return None
+        return round(num, 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_rate_amount(
+    rate_raw: Any,
+    amount_raw: Any,
+    qty_raw: Any,
+) -> tuple[float | None, float | None, str]:
+    rate = _parse_optional_float(rate_raw)
+    amount = _parse_optional_float(amount_raw)
+    qty = _parse_optional_float(qty_raw)
+
+    if amount is None and rate is not None and qty is not None:
+        amount = round(rate * qty, 2)
+    if rate is None and amount is not None and qty not in (None, 0.0):
+        rate = round(amount / qty, 2)
+
+    if rate is None and amount is None:
+        return None, None, RATE_AMOUNT_MISSING_LABEL
+
+    r_txt = f"{rate:.2f}" if rate is not None else "Not added"
+    a_txt = f"{amount:.2f}" if amount is not None else "Not added"
+    return rate, amount, f"Rate: {r_txt} | Amt: {a_txt}"
+
+
+def _normalize_ledger_type(raw: Any) -> str:
+    t = str(raw or "OUT").strip().upper()
+    return t if t in ALLOWED_LEDGER_TYPES else "OUT"
 
 
 def _normalize_master_list(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -477,18 +523,30 @@ def _normalize_ledger(ledger: list[dict[str, Any]] | None) -> list[dict[str, Any
         name = _norm_item_name(entry.get("name"))
         if not name:
             continue
-        entry_type = str(entry.get("type", "OUT")).strip().upper()
-        if entry_type not in ("IN", "OUT", "MISC"):
-            entry_type = "OUT"
+        entry_type = _normalize_ledger_type(entry.get("type", "OUT"))
+        qty = _safe_float(entry.get("qty", 0), 0.0)
+        party_name = _norm_item_name(entry.get("party_name") or "")
+        bill_no = _norm_item_name(entry.get("bill_no") or "")
+        note = str(entry.get("note", "") or "").strip()
+        rate, amount, rate_label = _resolve_rate_amount(
+            entry.get("rate"),
+            entry.get("amount"),
+            qty,
+        )
         out.append(
             {
                 "id": str(entry.get("id", "") or "").strip(),
                 "time": str(entry.get("time", "") or "").strip(),
                 "name": name,
                 "type": entry_type,
-                "qty": _safe_float(entry.get("qty", 0), 0.0),
+                "qty": qty,
                 "sub_wt": _safe_float(entry.get("sub_wt", 0), 0.0),
-                "note": str(entry.get("note", "") or "").strip(),
+                "party_name": party_name,
+                "bill_no": bill_no,
+                "rate": rate,
+                "amount": amount,
+                "rate_amount_label": rate_label,
+                "note": note,
             }
         )
     return out
@@ -498,7 +556,7 @@ def _reconcile_rows_with_ledger(
     rows: list[dict[str, Any]],
     ledger: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """If ledger has entries, align inward/outward/misc_qty/sub_wt deterministically."""
+    """If ledger has entries, align inward (IN+PURCHASE), outward (OUT+SALE), misc_qty, sub_wt."""
     if not ledger:
         return _normalize_rows(rows)
 
@@ -512,16 +570,22 @@ def _reconcile_rows_with_ledger(
         )
         qty = _safe_float(entry.get("qty", 0.0), 0.0)
         wt = _safe_float(entry.get("sub_wt", 0.0), 0.0)
-        etype = str(entry.get("type", "OUT")).upper()
-        if etype == "IN":
+        etype = _normalize_ledger_type(entry.get("type", "OUT"))
+        if etype in ("IN", "PURCHASE"):
             bucket["inward"] = round(bucket["inward"] + qty, 3)
-        elif etype == "OUT":
+        elif etype in ("OUT", "SALE"):
             bucket["outward"] = round(bucket["outward"] + qty, 3)
         else:
             bucket["misc_qty"] = round(bucket["misc_qty"] + qty, 3)
         bucket["sub_wt"] = round(bucket["sub_wt"] + wt, 3)
-        if entry.get("note"):
-            bucket["notes"].append(str(entry["note"]).strip())
+        label_parts = [
+            str(entry.get("party_name") or "").strip(),
+            f"Bill:{entry.get('bill_no')}" if str(entry.get("bill_no") or "").strip() else "",
+            str(entry.get("note") or "").strip(),
+        ]
+        merged_note = " | ".join([p for p in label_parts if p])
+        if merged_note:
+            bucket["notes"].append(merged_note)
 
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -636,9 +700,7 @@ def get_item_stock_insights(godown: str, up_to_date: str = "") -> dict[str, dict
             if not key:
                 continue
             info = insights.setdefault(key, {"name": name, "current_stock": 0.0, "last_entry": None})
-            etype = str(entry.get("type") or "OUT").strip().upper()
-            if etype not in ("IN", "OUT", "MISC"):
-                etype = "OUT"
+            etype = _normalize_ledger_type(entry.get("type", "OUT"))
             info["last_entry"] = {
                 "date": d_str,
                 "time": str(entry.get("time") or "").strip(),
@@ -656,7 +718,7 @@ def get_daily_stock(godown: str, date_str: str) -> dict[str, Any]:
     master_items = list_master_items(clean_g)
 
     if doc:
-        doc.setdefault("ledger", [])
+        doc["ledger"] = _normalize_ledger(doc.get("ledger") or [])
         rows = []
         seen_keys: set[str] = set()
         for row in doc.get("rows", []):
@@ -833,24 +895,48 @@ def get_party_ledger(
 
     entries: list[dict[str, Any]] = []
     item_totals: dict[str, dict[str, Any]] = {}
-    in_sum = out_sum = misc_sum = wt_sum = 0.0
+    in_sum = out_sum = purchase_sum = sale_sum = misc_sum = wt_sum = amount_sum = 0.0
+    unpriced_count = 0
     dates_matched: set[str] = set()
 
     for doc in docs:
         d_str = str(doc.get("date") or "")
         for raw in doc.get("ledger") or []:
+            party_name = _norm_item_name(raw.get("party_name") or "")
+            bill_no = _norm_item_name(raw.get("bill_no") or "")
             note = str(raw.get("note") or "").strip()
-            if clean_q and clean_q not in note.lower():
+            haystack = f"{party_name} {bill_no} {note}".lower()
+            if clean_q and clean_q not in haystack:
                 continue
             name = _norm_item_name(raw.get("name"))
             if not name:
                 continue
-            etype = str(raw.get("type") or "OUT").strip().upper()
-            if etype not in ("IN", "OUT", "MISC"):
-                etype = "OUT"
+            etype = _normalize_ledger_type(raw.get("type", "OUT"))
             qty = _safe_float(raw.get("qty", 0.0), 0.0)
             wt = _safe_float(raw.get("sub_wt", 0.0), 0.0)
-            entries.append({"date": d_str, "time": str(raw.get("time") or "-"), "name": name, "type": etype, "qty": qty, "sub_wt": wt, "note": note})
+            rate, amount, rate_label = _resolve_rate_amount(raw.get("rate"), raw.get("amount"), qty)
+
+            if rate is None and amount is None:
+                unpriced_count += 1
+            else:
+                amount_sum = round(amount_sum + _safe_float(amount, 0.0), 2)
+
+            entries.append(
+                {
+                    "date": d_str,
+                    "time": str(raw.get("time") or "-"),
+                    "name": name,
+                    "type": etype,
+                    "qty": qty,
+                    "sub_wt": wt,
+                    "party_name": party_name,
+                    "bill_no": bill_no,
+                    "rate": rate,
+                    "amount": amount,
+                    "rate_amount_label": rate_label,
+                    "note": note,
+                }
+            )
             dates_matched.add(d_str)
             wt_sum = round(wt_sum + wt, 3)
 
@@ -858,7 +944,15 @@ def get_party_ledger(
             bucket = item_totals.setdefault(key, {"name": name, "in": 0.0, "out": 0.0, "misc": 0.0, "wt": 0.0, "count": 0})
             bucket["count"] += 1
             bucket["wt"] = round(bucket["wt"] + wt, 3)
-            if etype == "IN":
+            if etype == "PURCHASE":
+                purchase_sum = round(purchase_sum + qty, 3)
+                in_sum = round(in_sum + qty, 3)
+                bucket["in"] = round(bucket["in"] + qty, 3)
+            elif etype == "SALE":
+                sale_sum = round(sale_sum + qty, 3)
+                out_sum = round(out_sum + qty, 3)
+                bucket["out"] = round(bucket["out"] + qty, 3)
+            elif etype == "IN":
                 in_sum = round(in_sum + qty, 3)
                 bucket["in"] = round(bucket["in"] + qty, 3)
             elif etype == "OUT":
@@ -879,8 +973,12 @@ def get_party_ledger(
         "items_count": len(items_summary),
         "in_total": in_sum,
         "out_total": out_sum,
+        "purchase_total": purchase_sum,
+        "sale_total": sale_sum,
         "misc_total": misc_sum,
         "wt_total": wt_sum,
+        "amount_total": amount_sum,
+        "unpriced_count": unpriced_count,
         "net_total": round(in_sum - out_sum + misc_sum, 3),
         "items_summary": items_summary,
         "entries": entries,
@@ -1007,7 +1105,7 @@ def approve_physical_recon(recon_id: str, actor: str = "", force_unlock: bool = 
                 row = {"name": name, "unit": _norm_unit(line.get("unit") or "pcs"), "opening": 0.0, "inward": 0.0, "outward": 0.0, "closing": 0.0, "misc_qty": 0.0, "adjusted_closing": 0.0, "sub_wt": 0.0, "note": "", "misc": ""}
                 rows_by_key[key] = row
                 rows_list.append(row)
-            ledger_list.append({"id": f"PHY-{clean_id}-{key[:8]}", "time": now_time, "name": name, "type": "MISC", "qty": variance, "sub_wt": 0.0, "note": f"PHY-REC: {reason}"})
+            ledger_list.append({"id": f"PHY-{clean_id}-{key[:8]}", "time": now_time, "name": name, "type": "MISC", "qty": variance, "sub_wt": 0.0, "party_name": "", "bill_no": "", "rate": None, "amount": None, "rate_amount_label": RATE_AMOUNT_MISSING_LABEL, "note": f"PHY-REC: {reason}"})
             applied_line = True
             misc_posted_count += 1
 
