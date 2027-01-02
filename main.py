@@ -11,7 +11,7 @@ import re
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
-from fastapi import FastAPI, Header, Query, Request
+from fastapi import BackgroundTasks, FastAPI, Header, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -39,6 +39,7 @@ from storage import (
     list_master_items,
     list_physical_recons,
     list_users,
+    notify_stock_event,
     ping_db,
     reject_physical_recon,
     save_daily_stock,
@@ -490,6 +491,7 @@ def api_get_master(
 def api_post_master(
     payload: MasterSavePayload,
     request: Request,
+    background_tasks: BackgroundTasks,
     authorization: str | None = Header(default=None),
 ):
     user = _require_user(request, authorization)
@@ -505,6 +507,14 @@ def api_post_master(
         godown=payload.godown,
         items=cleaned_items,
         actor=user,
+    )
+    sample_names = ", ".join(it["name"] for it in items[:5]) or "none"
+    background_tasks.add_task(
+        notify_stock_event,
+        "MASTER_UPDATED",
+        payload.godown.strip(),
+        user,
+        f"Items count: {len(items)} | Sample: {sample_names}",
     )
     return {"godown": payload.godown.strip(), "items": items}
 
@@ -559,6 +569,7 @@ def api_get_stock_on_date(
 def api_post_daily(
     payload: DailySavePayload,
     request: Request,
+    background_tasks: BackgroundTasks,
     authorization: str | None = Header(default=None),
 ):
     user = _require_user(request, authorization)
@@ -586,17 +597,34 @@ def api_post_daily(
             content={"detail": "misc reason is mandatory for operator MISC adjustments."},
         )
     try:
+        clean_d = payload.date.strip()
+        clean_misc = payload.misc.strip()
         saved = _save_daily_compat(
             godown=payload.godown,
-            date_str=payload.date.strip(),
+            date_str=clean_d,
             rows=[r.model_dump() for r in payload.rows],
             ledger=[e.model_dump() for e in payload.ledger],
             locked=payload.locked,
             force_unlock=payload.force_unlock,
             actor=user,
-            misc=payload.misc.strip(),
+            misc=clean_misc,
         )
-        return _enrich_daily_payload(godown=payload.godown, date_str=payload.date.strip(), payload=saved)
+        ledger_count = len(saved.get("ledger") or [])
+        rows_count = len(saved.get("rows") or [])
+        summary = (
+            f"Date: {clean_d} | Locked: {bool(saved.get('locked'))} | "
+            f"Rows: {rows_count} | Ledger: {ledger_count}"
+        )
+        if clean_misc:
+            summary += f" | Misc: {clean_misc}"
+        background_tasks.add_task(
+            notify_stock_event,
+            "DAILY_SAVED",
+            payload.godown.strip(),
+            user,
+            summary,
+        )
+        return _enrich_daily_payload(godown=payload.godown, date_str=clean_d, payload=saved)
     except PermissionError as exc:
         return JSONResponse(status_code=423, content={"detail": str(exc)})
 

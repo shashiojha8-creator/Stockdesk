@@ -7,12 +7,16 @@ No automatic local fallback (prevents split-brain/data drift).
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import re
+import smtplib
 import time
+import urllib.request
 import uuid
 from datetime import datetime, timezone
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
@@ -1149,4 +1153,54 @@ def log_audit(actor: str, action: str, meta: dict[str, Any] | None = None) -> No
     try:
         get_db().audit_logs.insert_one({"actor": actor or "system", "action": action, "meta": meta or {}, "created_at": _utc_now_iso()})
     except PyMongoError:
+        pass
+
+
+# --- Real-Time Alert Helpers (Gmail SMTP + WhatsApp Webhook) ---
+
+def send_email_alert(subject: str, body: str) -> None:
+    _load_dotenv_if_present()
+    host = (os.getenv("SMTP_HOST") or "").strip()
+    port = int((os.getenv("SMTP_PORT") or "587").strip())
+    user = (os.getenv("SMTP_USER") or "").strip()
+    pwd = (os.getenv("SMTP_PASS") or "").strip()
+    to_addr = (os.getenv("ALERT_EMAIL_TO") or "").strip()
+    if not (host and user and pwd and to_addr):
+        return
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = user
+    msg["To"] = to_addr
+    msg.set_content(body)
+    with smtplib.SMTP(host, port, timeout=10) as s:
+        s.starttls()
+        s.login(user, pwd)
+        s.send_message(msg)
+
+
+def send_whatsapp_alert(text: str) -> None:
+    _load_dotenv_if_present()
+    url = (os.getenv("WA_WEBHOOK_URL") or "").strip()
+    to_num = (os.getenv("ALERT_WA_TO") or "").strip()
+    token = (os.getenv("WA_TOKEN") or "").strip()
+    if not (url and to_num):
+        return
+    payload = json.dumps({"to": to_num, "message": text}).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=10):
+        pass
+
+
+def notify_stock_event(event_type: str, godown: str, actor: str, summary: str) -> None:
+    text = f"[SKJ StockDesk] {event_type}\nGodown: {godown}\nBy: {actor or 'system'}\n{summary}"
+    try:
+        send_email_alert(f"Stock Alert: {event_type} ({godown})", text)
+    except Exception:
+        pass
+    try:
+        send_whatsapp_alert(text)
+    except Exception:
         pass
