@@ -229,21 +229,71 @@ DASHBOARD_SCRIPT = """
         var last = prevs[prevs.length - 1];
         try { return { date: last, rows: JSON.parse(getS(dayKey(g, last))) || [] }; } catch (e) { return null; }
       }
-      function buildFromMaster(prevRows) {
-        var map = {};
-        (prevRows || []).forEach(function(r) { map[itemKey(r.name)] = r; });
-        return masterItems.map(function(m) {
-          var p = map[itemKey(m.name)];
-          var ms = (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK;
-          return { name: m.name, unit: m.unit || "pcs", min_stock: ms, opening: p ? calcAdjusted(p) : 0, inward: 0, outward: 0, sub_wt: 0, misc_qty: 0, note: m.note || "", misc: "" };
+      function seedMasterFromRows(rows) {
+        if (!Array.isArray(rows) || !rows.length) return;
+        var seen = {};
+        var nextMaster = [];
+        masterItems.forEach(function(m) {
+          var k = itemKey(m.name);
+          if (k && !seen[k]) { seen[k] = true; nextMaster.push(m); }
         });
+        rows.forEach(function(r) {
+          var name = normItemName(r && r.name);
+          var k = itemKey(name);
+          if (!k || seen[k]) return;
+          seen[k] = true;
+          nextMaster.push({
+            name: name,
+            unit: normUnit(r.unit) || "pcs",
+            min_stock: (r.min_stock != null && !isNaN(Number(r.min_stock))) ? Number(r.min_stock) : DEFAULT_MIN_STOCK,
+            sub_wt: Number(r.sub_wt || 0),
+            note: String(r.note || "").trim()
+          });
+        });
+        if (nextMaster.length !== masterItems.length) {
+          masterItems = nextMaster;
+          setS(MASTER_KEY, JSON.stringify(masterItems));
+        }
+      }
+      function buildCumulativeRows(prevRows, masterList) {
+        var map = {};
+        (prevRows || []).forEach(function(r) {
+          var k = itemKey(r && r.name);
+          if (k) map[k] = r;
+        });
+        var baseList = (Array.isArray(masterList) && masterList.length)
+          ? masterList
+          : (prevRows || []).map(function(r) {
+              return { name: r.name, unit: r.unit || "pcs", min_stock: r.min_stock, note: r.note || "" };
+            });
+        return baseList.map(function(m) {
+          var k = itemKey(m.name);
+          var p = map[k];
+          var ms = (m.min_stock != null && !isNaN(Number(m.min_stock))) ? Number(m.min_stock) : DEFAULT_MIN_STOCK;
+          var openingVal = p ? calcAdjusted(p) : 0;
+          return {
+            name: normItemName(m.name),
+            unit: normUnit(m.unit || (p && p.unit) || "pcs") || "pcs",
+            min_stock: ms,
+            opening: Number(openingVal.toFixed(3)),
+            inward: 0,
+            outward: 0,
+            sub_wt: 0,
+            misc_qty: 0,
+            note: m.note || "",
+            misc: ""
+          };
+        });
+      }
+      function buildFromMaster(prevRows) {
+        return buildCumulativeRows(prevRows, masterItems);
       }
       function loadDay(g, target) {
         var raw = getS(dayKey(g, target));
         if (raw) {
           try {
             var rows = JSON.parse(raw) || [];
-            if (Array.isArray(rows)) {
+            if (Array.isArray(rows) && rows.length) {
               return rows.map(function(r) {
                 return Object.assign({ misc_qty: parseMiscNum(r), misc: r.misc || "" }, r);
               });
@@ -251,7 +301,11 @@ DASHBOARD_SCRIPT = """
           } catch (e) {}
         }
         var p = prevDay(g, target);
-        return buildFromMaster(p ? p.rows : []);
+        if (p && Array.isArray(p.rows) && p.rows.length) {
+          seedMasterFromRows(p.rows);
+          return buildCumulativeRows(p.rows, masterItems);
+        }
+        return buildFromMaster([]);
       }
       function loadLedger(g, d) {
         try {
@@ -338,10 +392,14 @@ DASHBOARD_SCRIPT = """
       }
 
       function applyCarryFromRows(prevRows, prevDateLabel) {
+        var targetDate = dateInput.value;
         var map = {};
         (prevRows || []).forEach(function(r) { map[itemKey(r.name)] = r; });
-        var prevCum = getCumulativeBeforeDate(activeGodown, dateInput.value);
-        dailyRows = dailyRows.map(function(r) {
+        var prevCum = getCumulativeBeforeDate(activeGodown, targetDate);
+        seedMasterFromRows(prevRows);
+
+        var baseRows = (Array.isArray(dailyRows) && dailyRows.length) ? dailyRows : buildCumulativeRows(prevRows, masterItems);
+        dailyRows = baseRows.map(function(r) {
           var k = itemKey(r.name);
           var p = map[k];
           var carryVal = 0;
@@ -353,9 +411,27 @@ DASHBOARD_SCRIPT = """
           return Object.assign({}, r, { opening: Number(carryVal.toFixed(3)) });
         });
         recomputeDailyFromLedger();
-        setS(dayKey(activeGodown, dateInput.value), JSON.stringify(dailyRows));
+        setS(dayKey(activeGodown, targetDate), JSON.stringify(dailyRows));
         renderDaily();
-        setStatus("Carried closing from " + prevDateLabel, false);
+        setStatus("Carried closing from " + prevDateLabel + " (cumulative)", false);
+      }
+
+      function fetchLatestPrevDayFromServer(targetGodown, targetDate) {
+        var url = "/api/reports?mode=period&from=1900-01-01&to=" + encodeURIComponent(targetDate) + "&godown=" + encodeURIComponent(targetGodown);
+        return fetch(url, { credentials: "same-origin", headers: authHeaders() })
+          .then(function(res) { return res.ok ? res.json() : null; })
+          .then(function(payload) {
+            var recs = (payload && Array.isArray(payload.records))
+              ? payload.records.filter(function(d) { return String(d.date || "") < targetDate && Array.isArray(d.rows) && d.rows.length; })
+              : [];
+            if (!recs.length) return null;
+            recs.sort(function(a, b) { return String(a.date || "").localeCompare(String(b.date || "")); });
+            var lastDoc = recs[recs.length - 1];
+            var lastRows = Array.isArray(lastDoc.rows) ? lastDoc.rows : [];
+            if (lastDoc.date) setS(dayKey(targetGodown, String(lastDoc.date)), JSON.stringify(lastRows));
+            return { date: String(lastDoc.date || "server"), rows: lastRows };
+          })
+          .catch(function() { return null; });
       }
 
       function getSnapshotRows() {
@@ -1528,25 +1604,7 @@ DASHBOARD_SCRIPT = """
             if (!payload || !Array.isArray(payload.items)) return;
             if (!payload.items.length) {
               if (!masterItems.length && dailyRows.length) {
-                var seeded = [];
-                var seenSeed = {};
-                dailyRows.forEach(function(r) {
-                  var name = normItemName(r.name);
-                  var k = itemKey(name);
-                  if (!k || seenSeed[k]) return;
-                  seenSeed[k] = true;
-                  seeded.push({
-                    name: name,
-                    unit: normUnit(r.unit) || "pcs",
-                    min_stock: (r.min_stock != null && !isNaN(Number(r.min_stock))) ? Number(r.min_stock) : DEFAULT_MIN_STOCK,
-                    sub_wt: Number(r.sub_wt || 0),
-                    note: String(r.note || "").trim()
-                  });
-                });
-                if (seeded.length) {
-                  masterItems = seeded;
-                  setS(MASTER_KEY, JSON.stringify(masterItems));
-                }
+                seedMasterFromRows(dailyRows);
               }
               renderMaster();
               renderKPIs();
@@ -1586,29 +1644,49 @@ DASHBOARD_SCRIPT = """
         return fetch(q, { credentials: "same-origin", headers: authHeaders() })
           .then(function(res) { return res.ok ? res.json() : null; })
           .then(function(doc) {
-            if (!doc || typeof doc !== "object") return;
+            if (!doc || typeof doc !== "object") return null;
             if (doc.stock_insights && typeof doc.stock_insights === "object") {
               stockInsightsMap = doc.stock_insights;
             }
-            if (Array.isArray(doc.rows) && doc.rows.length) {
-              dailyRows = doc.rows.map(function(r) {
-                return Object.assign({ misc_qty: parseMiscNum(r), misc: r.misc || "" }, r);
-              });
-              setS(dayKey(targetGodown, targetDate), JSON.stringify(dailyRows));
-            } else if (masterItems.length) {
-              var prev = prevDay(targetGodown, targetDate);
-              dailyRows = buildFromMaster(prev ? prev.rows : []);
+            if (typeof doc.locked === "boolean") {
+              setS(lockKey(targetGodown, targetDate), doc.locked ? "1" : "0");
             }
             if (Array.isArray(doc.ledger)) {
               ledgerEntries = doc.ledger;
               saveLedger(targetGodown, targetDate, ledgerEntries);
             }
-            if (typeof doc.locked === "boolean") {
-              setS(lockKey(targetGodown, targetDate), doc.locked ? "1" : "0");
+            if (Array.isArray(doc.rows) && doc.rows.length) {
+              dailyRows = doc.rows.map(function(r) {
+                return Object.assign({ misc_qty: parseMiscNum(r), misc: r.misc || "" }, r);
+              });
+              seedMasterFromRows(dailyRows);
+              setS(dayKey(targetGodown, targetDate), JSON.stringify(dailyRows));
+              renderDaily();
+              return doc;
             }
-            renderDaily();
+            var prev = prevDay(targetGodown, targetDate);
+            if (prev && Array.isArray(prev.rows) && prev.rows.length) {
+              seedMasterFromRows(prev.rows);
+              dailyRows = buildCumulativeRows(prev.rows, masterItems);
+              recomputeDailyFromLedger();
+              setS(dayKey(targetGodown, targetDate), JSON.stringify(dailyRows));
+              renderDaily();
+              return doc;
+            }
+            return fetchLatestPrevDayFromServer(targetGodown, targetDate).then(function(srvPrev) {
+              if (srvPrev && Array.isArray(srvPrev.rows) && srvPrev.rows.length) {
+                seedMasterFromRows(srvPrev.rows);
+                dailyRows = buildCumulativeRows(srvPrev.rows, masterItems);
+                recomputeDailyFromLedger();
+                setS(dayKey(targetGodown, targetDate), JSON.stringify(dailyRows));
+              } else {
+                dailyRows = buildFromMaster([]);
+              }
+              renderDaily();
+              return doc;
+            });
           })
-          .catch(function() {});
+          .catch(function() { return null; });
       }
 
       var masterUnitSel = document.getElementById("masterUnit");
@@ -1918,24 +1996,13 @@ DASHBOARD_SCRIPT = """
           applyCarryFromRows(prev.rows, prev.date);
           return;
         }
-        var url = "/api/reports?mode=period&from=1900-01-01&to=" + encodeURIComponent(targetDate) + "&godown=" + encodeURIComponent(activeGodown);
-        fetch(url, { credentials: "same-origin", headers: authHeaders() })
-          .then(function(res) { return res.ok ? res.json() : null; })
-          .then(function(payload) {
-            var recs = (payload && Array.isArray(payload.records)) ? payload.records.filter(function(d) { return String(d.date || "") < targetDate; }) : [];
-            if (!recs.length) {
-              setStatus("Pichle saved din ka data nahi mila", true);
-              return;
-            }
-            recs.sort(function(a, b) { return String(a.date || "").localeCompare(String(b.date || "")); });
-            var lastDoc = recs[recs.length - 1];
-            var lastRows = Array.isArray(lastDoc.rows) ? lastDoc.rows : [];
-            if (lastDoc.date) setS(dayKey(activeGodown, String(lastDoc.date)), JSON.stringify(lastRows));
-            applyCarryFromRows(lastRows, String(lastDoc.date || "server"));
-          })
-          .catch(function() {
+        fetchLatestPrevDayFromServer(activeGodown, targetDate).then(function(srvPrev) {
+          if (!srvPrev || !srvPrev.rows || !srvPrev.rows.length) {
             setStatus("Pichle saved din ka data nahi mila", true);
-          });
+            return;
+          }
+          applyCarryFromRows(srvPrev.rows, srvPrev.date);
+        });
       });
 
       document.getElementById("btnSaveDate").addEventListener("click", function() {
