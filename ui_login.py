@@ -58,6 +58,37 @@ login_html_str = f"""<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SKJ - Login</title>
   <style>{LOGIN_CSS}</style>
+  <style>
+    .pw-wrap {{
+      position: relative;
+      display: flex;
+      align-items: center;
+      width: 100%;
+    }}
+    .pw-wrap input {{
+      width: 100%;
+      padding-right: 44px;
+      box-sizing: border-box;
+    }}
+    .pw-toggle {{
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: transparent;
+      border: 0;
+      color: inherit;
+      opacity: 0.78;
+      cursor: pointer;
+      font-size: 15px;
+      line-height: 1;
+      padding: 4px 6px;
+      border-radius: 6px;
+    }}
+    .pw-toggle:hover {{
+      opacity: 1;
+    }}
+  </style>
 </head>
 <body>
   <form class="card" id="loginForm">
@@ -76,7 +107,10 @@ login_html_str = f"""<!DOCTYPE html>
     <input id="username" name="username" type="text" required autocomplete="username" />
 
     <label for="password">Password</label>
-    <input id="password" name="password" type="password" required autocomplete="current-password" />
+    <div class="pw-wrap">
+      <input id="password" name="password" type="password" required autocomplete="current-password" />
+      <button type="button" class="pw-toggle" id="togglePasswordBtn" aria-label="Show password" aria-pressed="false" title="Show password">👁</button>
+    </div>
 
     <button type="submit">Login</button>
     <div class="msg" id="msg"></div>
@@ -101,6 +135,19 @@ login_html_str = f"""<!DOCTYPE html>
           godownEl.value = savedGodown;
         }}
       }} catch (e) {{}}
+
+      var passwordEl = document.getElementById("password");
+      var togglePasswordBtn = document.getElementById("togglePasswordBtn");
+      if (passwordEl && togglePasswordBtn) {{
+        togglePasswordBtn.addEventListener("click", function() {{
+          var isHidden = passwordEl.type === "password";
+          passwordEl.type = isHidden ? "text" : "password";
+          togglePasswordBtn.setAttribute("aria-pressed", isHidden ? "true" : "false");
+          togglePasswordBtn.setAttribute("aria-label", isHidden ? "Hide password" : "Show password");
+          togglePasswordBtn.setAttribute("title", isHidden ? "Hide password" : "Show password");
+          togglePasswordBtn.textContent = isHidden ? "🙈" : "👁";
+        }});
+      }}
 
       var contactBtn = document.getElementById("contactBtn");
       var contactPop = document.getElementById("contactPop");
