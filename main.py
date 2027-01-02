@@ -171,6 +171,11 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="SKJ StockDesk", lifespan=lifespan)
 
 
+@app.get("/health", include_in_schema=False)
+def health():
+    return {"status": "ok"}
+
+
 def _extract_token(request: Request, authorization: str | None) -> str | None:
     if authorization and authorization.lower().startswith("bearer "):
         return authorization.split(" ", 1)[1].strip()
