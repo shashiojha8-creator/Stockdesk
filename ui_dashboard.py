@@ -54,14 +54,31 @@ stock_html_str = f"""<!DOCTYPE html>
       </div>
     </div>
 
-    <div class="tabs">
-      <button type="button" class="secondary tab active" data-tab="dashboard">Dashboard</button>
-      <button type="button" class="secondary tab" data-tab="daily">Daily Register</button>
-      <button type="button" class="secondary tab" data-tab="recon">Physical Tally</button>
-      <button type="button" class="secondary tab mgr-admin-only" data-tab="master">Item Master</button>
-      <button type="button" class="secondary tab mgr-admin-only" data-tab="monthly">Monthly Report</button>
-      <button type="button" class="secondary tab mgr-admin-only" data-tab="yearly">Yearly Report</button>
-      <button type="button" class="secondary tab mgr-admin-only" data-tab="period">Period Report</button>
+    <div class="nav-zones" aria-label="Workspace sections">
+      <div class="nav-zone nav-zone-primary">
+        <span class="nav-label">Overview</span>
+        <div class="tabs">
+          <button type="button" class="secondary tab active" data-tab="dashboard">Dashboard</button>
+        </div>
+      </div>
+
+      <div class="nav-zone nav-zone-ops">
+        <span class="nav-label">Register &amp; Reports</span>
+        <div class="tabs">
+          <button type="button" class="secondary tab" data-tab="daily">Daily Register</button>
+          <button type="button" class="secondary tab mgr-admin-only" data-tab="monthly">Monthly Report</button>
+          <button type="button" class="secondary tab mgr-admin-only" data-tab="yearly">Yearly Report</button>
+          <button type="button" class="secondary tab mgr-admin-only" data-tab="period">Period Report</button>
+        </div>
+      </div>
+
+      <div class="nav-zone nav-zone-side">
+        <span class="nav-label">Setup &amp; Audit</span>
+        <div class="tabs">
+          <button type="button" class="secondary tab mgr-admin-only" data-tab="master">Item Master</button>
+          <button type="button" class="secondary tab nav-audit" data-tab="recon">Physical Tally</button>
+        </div>
+      </div>
     </div>
 
     <div class="summary" id="kpiRow"></div>

@@ -275,6 +275,41 @@ body[data-theme="dark"] .ledger-filter.active {
   box-shadow:0 4px 16px rgba(37, 99, 235, 0.35);
 }
 
+/* Grouped Workspace Navigation */
+.nav-zones {
+  display:flex; flex-wrap:wrap; gap:10px; align-items:stretch;
+  margin-bottom:14px; padding:10px; border-radius:12px;
+  background:var(--surface); border:1px solid var(--border);
+}
+.nav-zone {
+  display:flex; flex-direction:column; gap:6px;
+  padding:8px 10px; border-radius:10px;
+  background:var(--card); border:1px solid var(--border-soft);
+}
+.nav-zone-primary {
+  border-color:rgba(56, 189, 248, 0.45);
+}
+.nav-zone-ops {
+  flex:1 1 360px;
+}
+.nav-zone-side {
+  margin-left:auto;
+  border-color:rgba(251, 191, 36, 0.35);
+}
+.nav-label {
+  font-size:0.7rem; font-weight:700; letter-spacing:0.05em;
+  text-transform:uppercase; color:var(--muted);
+}
+.nav-zone .tabs {
+  margin:0; padding:0; border:none; gap:6px; flex-wrap:wrap;
+}
+.tab.nav-audit {
+  border-color:rgba(251, 191, 36, 0.65);
+}
+body[data-theme="dark"] .nav-zone {
+  background:rgba(15, 23, 42, 0.72);
+}
+
 /* KPI Strip */
 .summary {
   display:grid; grid-template-columns:repeat(auto-fit,minmax(156px,1fr));
@@ -397,6 +432,7 @@ body[data-role="manager"] .mgr-admin-only { display:inline-flex; align-items:cen
   .desk-grid { grid-template-columns:1fr; }
   .stock-aside { position:static; max-height:260px; }
   .chart-grid { grid-template-columns:1fr; }
+  .nav-zone, .nav-zone-ops, .nav-zone-side { flex:1 1 100%; margin-left:0; }
 }
 @media (max-width:640px) {
   body { padding:8px; background-attachment:scroll; }
